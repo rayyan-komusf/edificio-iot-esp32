@@ -1,0 +1,13 @@
+# Otros proyectos que viven en esta carpeta
+practica2-blynk/
+
+# Sistema y editores
+.DS_Store
+.claude/
+.vscode/
+
+# Compilación
+build/
+*.bin
+*.elf
+__pycache__/

@@ -1,0 +1,638 @@
+/*
+  Edificio IoT · Residencial 25
+  ESP32 DevKit (placa "ESP32 Dev Module", core esp32 de Espressif 3.x)
+
+  - Crea su propia red Wi-Fi (no usa router) y sirve la app web en http://192.168.4.1
+  - Control de acceso con RC522 + LCD 16x2 I2C + LEDs verde/rojo
+  - Sensor magnético de puerta con alarma (buzzer) si se abre sin tarjeta válida
+  - Cochera con servomotor
+  - Luces de 3 departamentos (módulos MOSFET)
+  - Todo funciona aunque no haya ningún celular conectado
+
+  Librerías (Gestor de librerías del Arduino IDE):
+    MFRC522 (GithubCommunity / miguelbalboa) · LiquidCrystal I2C (Frank de Brabander)
+    ESP32Servo (Kevin Harrington)
+*/
+#include <WiFi.h>
+#include <WebServer.h>
+#include <DNSServer.h>
+#include <Preferences.h>
+#include <SPI.h>
+#include <Wire.h>
+#include <MFRC522.h>
+#include <LiquidCrystal_I2C.h>
+#include <ESP32Servo.h>
+#include "config.h"
+#include "web_app.h"
+
+#define VERSION "1.0"
+
+WebServer server(80);
+DNSServer dns;
+Preferences prefs;
+MFRC522 rfid(PIN_RFID_SS, PIN_RFID_RST);
+LiquidCrystal_I2C* lcd = nullptr;
+Servo servo;
+
+const uint8_t PIN_LUCES[3] = {PIN_LUZ_101, PIN_LUZ_201, PIN_LUZ_301};
+const char* NOMBRE_LUZ[3] = {"Dpto 101", "Dpto 201", "Dpto 301"};
+
+// ------------------------------------------------------------
+//  Estado
+// ------------------------------------------------------------
+bool luces[3] = {false, false, false};
+bool puertaAbierta = false;
+bool alarma = false;
+bool armada = true;
+uint32_t accesoHasta = 0;
+uint32_t verdeHasta = 0, rojoHasta = 0;
+bool rfidOk = false;
+uint8_t lcdDireccion = 0;
+
+bool modoRegistro = false;
+String nombreRegistro;
+uint32_t registroHasta = 0;
+
+String ultimaUid, ultimaNombre;
+bool ultimaOk = false;
+uint32_t ultimaMs = 0;
+
+// true mientras `hasta` siga en el futuro (seguro ante el desborde de millis)
+bool vigente(uint32_t hasta) { return hasta != 0 && (int32_t)(hasta - millis()) > 0; }
+uint32_t restanteSeg(uint32_t hasta) { return vigente(hasta) ? (hasta - millis()) / 1000 + 1 : 0; }
+
+// ------------------------------------------------------------
+//  Hora: la app manda la hora del celular; sin ella usamos el tiempo encendido
+// ------------------------------------------------------------
+uint32_t horaBase = 0, horaBaseMs = 0;
+uint32_t ahoraSeg() { return horaBase ? horaBase + (millis() - horaBaseMs) / 1000 : millis() / 1000; }
+
+// ------------------------------------------------------------
+//  Registro de eventos (los últimos 40, en RAM)
+// ------------------------------------------------------------
+struct Evento { uint32_t id; uint32_t seg; bool conHora; char tipo; String texto; };
+const int MAX_EV = 40;
+Evento eventos[MAX_EV];
+int evHead = 0, evCount = 0;
+uint32_t evSig = 1;
+
+// tipos: a acceso · d denegado · x alarma · p puerta · l luz · c cochera · t tarjeta · s sistema
+void evento(char tipo, const String& texto) {
+  Evento& e = eventos[evHead];
+  e.id = evSig++;
+  e.seg = ahoraSeg();
+  e.conHora = horaBase != 0;
+  e.tipo = tipo;
+  e.texto = texto;
+  evHead = (evHead + 1) % MAX_EV;
+  if (evCount < MAX_EV) evCount++;
+  Serial.printf("[%c] %s\n", tipo, texto.c_str());
+}
+
+// ------------------------------------------------------------
+//  Tarjetas registradas (se guardan en la memoria flash)
+// ------------------------------------------------------------
+struct Tarjeta { String uid; String nombre; };
+const int MAX_TARJETAS = 12;
+Tarjeta tarjetas[MAX_TARJETAS];
+int nTarjetas = 0;
+
+void cargarTarjetas() {
+  prefs.begin("tarjetas", true);
+  nTarjetas = min((int)prefs.getInt("n", 0), MAX_TARJETAS);
+  for (int i = 0; i < nTarjetas; i++) {
+    tarjetas[i].uid = prefs.getString(("u" + String(i)).c_str(), "");
+    tarjetas[i].nombre = prefs.getString(("n" + String(i)).c_str(), "");
+  }
+  prefs.end();
+}
+
+void guardarTarjetas() {
+  prefs.begin("tarjetas", false);
+  prefs.clear();
+  prefs.putInt("n", nTarjetas);
+  for (int i = 0; i < nTarjetas; i++) {
+    prefs.putString(("u" + String(i)).c_str(), tarjetas[i].uid);
+    prefs.putString(("n" + String(i)).c_str(), tarjetas[i].nombre);
+  }
+  prefs.end();
+}
+
+int buscarTarjeta(const String& uid) {
+  for (int i = 0; i < nTarjetas; i++) if (tarjetas[i].uid == uid) return i;
+  return -1;
+}
+
+// ------------------------------------------------------------
+//  LCD 16x2
+// ------------------------------------------------------------
+String lcdL1, lcdL2;
+uint32_t lcdHasta = 0;
+
+// El LCD no tiene tildes ni ñ: las cambiamos por letras simples
+String sinTildes(String s) {
+  const char* de[] = {"á","é","í","ó","ú","Á","É","Í","Ó","Ú","ñ","Ñ","ü","Ü","º"};
+  const char* a[]  = {"a","e","i","o","u","A","E","I","O","U","n","N","u","U","o"};
+  for (int i = 0; i < 15; i++) s.replace(de[i], a[i]);
+  return s;
+}
+
+String a16(String s) {
+  s = sinTildes(s);
+  if (s.length() > 16) s = s.substring(0, 16);
+  while (s.length() < 16) s += ' ';
+  return s;
+}
+
+void pintarLCD() {
+  if (!lcd) return;
+  lcd->setCursor(0, 0); lcd->print(a16(lcdL1));
+  lcd->setCursor(0, 1); lcd->print(a16(lcdL2));
+}
+
+// ms = 0 deja el mensaje fijo
+void lcdMostrar(const String& l1, const String& l2, uint32_t ms = 0) {
+  lcdL1 = l1; lcdL2 = l2;
+  lcdHasta = ms ? millis() + ms : 0;
+  pintarLCD();
+}
+
+void lcdReposo() {
+  if (alarma) lcdMostrar("!! ALARMA !!", "Puerta forzada");
+  else if (modoRegistro) lcdMostrar("MODO REGISTRO", "Acerque tarjeta");
+  else lcdMostrar(NOMBRE_EDIFICIO, "Acerque tarjeta");
+}
+
+void iniciarLCD() {
+  Wire.begin(PIN_I2C_SDA, PIN_I2C_SCL);
+  for (uint8_t dir : {0x27, 0x3F}) {
+    Wire.beginTransmission(dir);
+    if (Wire.endTransmission() == 0) { lcdDireccion = dir; break; }
+  }
+  if (!lcdDireccion) { Serial.println("LCD no encontrado en 0x27 ni 0x3F"); return; }
+  lcd = new LiquidCrystal_I2C(lcdDireccion, 16, 2);
+  lcd->init();
+  lcd->backlight();
+  Serial.printf("LCD listo en 0x%02X\n", lcdDireccion);
+}
+
+// Si el voltaje cae (por ejemplo, cuando arranca el servo) el LCD puede quedar con
+// letras raras: lo reiniciamos y volvemos a escribir el mensaje actual.
+void reiniciarLCD() {
+  if (!lcd) return;
+  lcd->init();
+  lcd->backlight();
+  pintarLCD();
+}
+
+// ------------------------------------------------------------
+//  Buzzer (activo) sin bloquear el programa
+// ------------------------------------------------------------
+int bipRestantes = 0;
+uint16_t bipOn = 0, bipOff = 0;
+uint32_t bipProx = 0;
+bool bipSonando = false;
+
+void bip(int veces, uint16_t on, uint16_t off) {
+  bipRestantes = veces; bipOn = on; bipOff = off; bipProx = millis(); bipSonando = false;
+}
+
+void actualizarBuzzer() {
+  uint32_t ahora = millis();
+  if (alarma) { digitalWrite(PIN_BUZZER, (ahora / 250) % 2 == 0); return; }
+  if (!bipSonando && bipRestantes <= 0) { digitalWrite(PIN_BUZZER, LOW); return; }
+  if ((int32_t)(ahora - bipProx) < 0) return;
+  if (bipSonando) {
+    bipSonando = false; bipRestantes--;
+    digitalWrite(PIN_BUZZER, LOW);
+    bipProx = ahora + bipOff;
+  } else if (bipRestantes > 0) {
+    bipSonando = true;
+    digitalWrite(PIN_BUZZER, HIGH);
+    bipProx = ahora + bipOn;
+  }
+}
+
+// ------------------------------------------------------------
+//  LEDs de estado
+// ------------------------------------------------------------
+void actualizarLeds() {
+  uint32_t ahora = millis();
+  digitalWrite(PIN_LED_VERDE, vigente(accesoHasta) || vigente(verdeHasta));
+  bool rojo = false;
+  if (alarma) rojo = (ahora / 300) % 2 == 0;
+  else if (vigente(rojoHasta)) rojo = (ahora / 150) % 2 == 0;
+  else if (modoRegistro) rojo = (ahora / 700) % 2 == 0;
+  digitalWrite(PIN_LED_ROJO, rojo);
+}
+
+// ------------------------------------------------------------
+//  Acceso y alarma
+// ------------------------------------------------------------
+void apagarAlarma(const String& motivo) {
+  if (!alarma) return;
+  alarma = false;
+  digitalWrite(PIN_BUZZER, LOW);
+  evento('s', motivo);
+  lcdReposo();
+}
+
+void dispararAlarma() {
+  alarma = true;
+  evento('x', "Puerta abierta sin tarjeta válida: alarma activada");
+  lcdReposo();
+}
+
+void concederAcceso(const String& l1, const String& l2) {
+  accesoHasta = millis() + TIEMPO_ACCESO_MS;
+  if (alarma) apagarAlarma("Alarma apagada por un acceso válido");
+  lcdMostrar(l1, l2, TIEMPO_ACCESO_MS);
+  bip(1, 120, 0);
+}
+
+// ------------------------------------------------------------
+//  Sensor magnético de la puerta (con antirrebote)
+// ------------------------------------------------------------
+bool lecturaPuerta() { return digitalRead(PIN_PUERTA) != PUERTA_CERRADA_NIVEL; }
+
+void revisarPuerta() {
+  static bool ultimo = false;
+  static uint32_t desde = 0;
+  bool abierta = lecturaPuerta();
+  if (abierta != ultimo) { ultimo = abierta; desde = millis(); return; }
+  if (millis() - desde < 60 || abierta == puertaAbierta) return;
+
+  puertaAbierta = abierta;
+  if (!abierta) { evento('p', "Puerta cerrada"); return; }
+  if (vigente(accesoHasta)) {
+    evento('p', "Puerta abierta con acceso válido");
+  } else {
+    evento('p', "Puerta abierta");
+    if (armada && !alarma) dispararAlarma();
+  }
+}
+
+// ------------------------------------------------------------
+//  Lector RFID
+// ------------------------------------------------------------
+String uidAnterior;
+uint32_t uidAnteriorMs = 0;
+
+void revisarRC522() {
+  static uint32_t ultimaRevision = 0;
+  if (millis() - ultimaRevision < 30000) return;
+  ultimaRevision = millis();
+  byte v = rfid.PCD_ReadRegister(MFRC522::VersionReg);
+  bool ok = v != 0x00 && v != 0xFF;
+  if (!ok) { rfid.PCD_Init(); v = rfid.PCD_ReadRegister(MFRC522::VersionReg); ok = v != 0x00 && v != 0xFF; }
+  if (ok != rfidOk) evento('s', ok ? "Lector RFID conectado" : "Lector RFID sin respuesta: revisa sus cables");
+  rfidOk = ok;
+}
+
+void registrarTarjeta(const String& uid) {
+  modoRegistro = false;
+  int i = buscarTarjeta(uid);
+  if (i >= 0) {
+    evento('t', "La tarjeta " + uid + " ya era de " + tarjetas[i].nombre);
+    lcdMostrar("YA REGISTRADA", tarjetas[i].nombre, 3000);
+  } else if (nTarjetas >= MAX_TARJETAS) {
+    evento('t', "No hay espacio para más tarjetas");
+    lcdMostrar("MEMORIA LLENA", "Borra una", 3000);
+  } else {
+    tarjetas[nTarjetas].uid = uid;
+    tarjetas[nTarjetas].nombre = nombreRegistro;
+    nTarjetas++;
+    guardarTarjetas();
+    evento('t', "Tarjeta " + uid + " registrada para " + nombreRegistro);
+    lcdMostrar("TARJETA GUARDADA", nombreRegistro, 3000);
+    verdeHasta = millis() + 1500;
+  }
+  bip(2, 80, 80);
+}
+
+void leerRFID() {
+  if (!rfid.PICC_IsNewCardPresent() || !rfid.PICC_ReadCardSerial()) return;
+  String uid;
+  for (byte i = 0; i < rfid.uid.size; i++) {
+    char b[4];
+    snprintf(b, sizeof(b), i ? " %02X" : "%02X", rfid.uid.uidByte[i]);
+    uid += b;
+  }
+  rfid.PICC_HaltA();
+  rfid.PCD_StopCrypto1();
+
+  // la misma tarjeta pegada al lector no cuenta dos veces
+  if (uid == uidAnterior && millis() - uidAnteriorMs < 2000) return;
+  uidAnterior = uid; uidAnteriorMs = millis();
+
+  if (modoRegistro) { registrarTarjeta(uid); return; }
+
+  int i = buscarTarjeta(uid);
+  ultimaUid = uid; ultimaMs = millis(); ultimaOk = i >= 0;
+  ultimaNombre = i >= 0 ? tarjetas[i].nombre : "";
+  if (i >= 0) {
+    evento('a', "Acceso permitido: " + tarjetas[i].nombre);
+    concederAcceso("ACCESO PERMITIDO", "Hola, " + tarjetas[i].nombre);
+  } else {
+    evento('d', "Acceso denegado: tarjeta " + uid);
+    lcdMostrar("ACCESO DENEGADO", "Tarjeta invalida", 2500);
+    rojoHasta = millis() + 2000;
+    bip(3, 90, 90);
+  }
+}
+
+// ------------------------------------------------------------
+//  Cochera (servo con movimiento suave)
+// ------------------------------------------------------------
+int servoPos = SERVO_CERRADA, servoObj = SERVO_CERRADA;
+uint32_t servoPaso = 0, servoQuieto = 0;
+bool servoActivo = false;
+
+void moverCochera(bool abrir) {
+  int objetivo = abrir ? SERVO_ABIERTA : SERVO_CERRADA;
+  if (objetivo == servoObj && servoPos == servoObj) return;
+  servoObj = objetivo;
+  if (!servo.attached()) servo.attach(PIN_SERVO, 500, 2400);
+  servoActivo = true;
+  servoQuieto = millis();
+  evento('c', abrir ? "Cochera abriéndose" : "Cochera cerrándose");
+}
+
+void actualizarServo() {
+  if (!servoActivo || millis() - servoPaso < SERVO_MS_POR_GRADO) return;
+  servoPaso = millis();
+  if (servoPos != servoObj) {
+    servoPos += servoPos < servoObj ? 1 : -1;
+    servo.write(servoPos);
+    servoQuieto = millis();
+  } else if (millis() - servoQuieto > 600) {
+    servo.detach();          // suelto el servo para que no zumbe quieto
+    servoActivo = false;
+    reiniciarLCD();          // por si el arranque del servo desconfiguró el LCD
+  }
+}
+
+const char* estadoCochera() {
+  if (servoPos != servoObj) return "moviendo";
+  return servoPos == SERVO_ABIERTA ? "abierta" : "cerrada";
+}
+
+// ------------------------------------------------------------
+//  Luces
+// ------------------------------------------------------------
+void ponerLuz(int i, bool on) {
+  if (i < 0 || i > 2 || luces[i] == on) return;
+  luces[i] = on;
+  digitalWrite(PIN_LUCES[i], on);
+  evento('l', String("Luz ") + NOMBRE_LUZ[i] + (on ? " encendida" : " apagada"));
+}
+
+// ------------------------------------------------------------
+//  API web
+// ------------------------------------------------------------
+String js(const String& s) {
+  String o = "\"";
+  for (size_t i = 0; i < s.length(); i++) {
+    char c = s[i];
+    if (c == '"' || c == '\\') { o += '\\'; o += c; }
+    else if ((uint8_t)c < 0x20) o += ' ';
+    else o += c;
+  }
+  return o + "\"";
+}
+
+void enviarJSON(const String& s, int codigo = 200) {
+  server.sendHeader("Cache-Control", "no-store");
+  server.sendHeader("Access-Control-Allow-Origin", "*");
+  server.send(codigo, "application/json", s);
+}
+
+void responderOk() { enviarJSON("{\"ok\":true}"); }
+void responderError(const String& msg) { enviarJSON("{\"ok\":false,\"error\":" + js(msg) + "}", 400); }
+
+void apiEstado() {
+  String s;
+  s.reserve(900);
+  s += "{\"puerta\":"; s += puertaAbierta ? "\"abierta\"" : "\"cerrada\"";
+  s += ",\"acceso\":"; s += restanteSeg(accesoHasta);
+  s += ",\"alarma\":"; s += alarma ? "true" : "false";
+  s += ",\"armada\":"; s += armada ? "true" : "false";
+  s += ",\"cochera\":\""; s += estadoCochera(); s += "\"";
+  s += ",\"angulo\":"; s += abs(servoPos - SERVO_CERRADA);   // cuánto está abierta, sin importar el sentido del servo
+  s += ",\"luces\":["; for (int i = 0; i < 3; i++) { if (i) s += ','; s += luces[i] ? '1' : '0'; } s += "]";
+  s += ",\"lcd\":["; s += js(a16(lcdL1)); s += ','; s += js(a16(lcdL2)); s += "]";
+  s += ",\"registro\":"; s += modoRegistro ? restanteSeg(registroHasta) : 0;
+  s += ",\"registroNombre\":"; s += js(modoRegistro ? nombreRegistro : "");
+  s += ",\"ultima\":{\"uid\":"; s += js(ultimaUid);
+  s += ",\"nombre\":"; s += js(ultimaNombre);
+  s += ",\"ok\":"; s += ultimaOk ? "true" : "false";
+  s += ",\"hace\":"; s += ultimaMs ? (millis() - ultimaMs) / 1000 : 0; s += "}";
+  s += ",\"tarjetas\":"; s += nTarjetas;
+  s += ",\"equipos\":"; s += WiFi.softAPgetStationNum();
+  s += ",\"uptime\":"; s += millis() / 1000;
+  s += ",\"hora\":"; s += horaBase ? ahoraSeg() : 0;
+  s += ",\"ev\":"; s += evSig - 1;
+  s += ",\"rfid\":"; s += rfidOk ? "true" : "false";
+  s += ",\"lcdOk\":"; s += lcd ? "true" : "false";
+  s += ",\"camara\":\"" CAM_IP "\"";
+  s += ",\"version\":\"" VERSION "\"}";
+  enviarJSON(s);
+}
+
+void apiEventos() {
+  uint32_t desde = server.arg("desde").toInt();
+  String s = "[";
+  bool primero = true;
+  int inicio = (evHead - evCount + MAX_EV) % MAX_EV;
+  for (int k = 0; k < evCount; k++) {
+    const Evento& e = eventos[(inicio + k) % MAX_EV];
+    if (e.id <= desde) continue;
+    if (!primero) s += ',';
+    primero = false;
+    s += "{\"id\":"; s += e.id;
+    s += ",\"t\":"; s += e.seg;
+    s += ",\"h\":"; s += e.conHora ? "true" : "false";
+    s += ",\"tipo\":\""; s += e.tipo; s += "\"";
+    s += ",\"texto\":"; s += js(e.texto); s += "}";
+  }
+  enviarJSON(s + "]");
+}
+
+void apiTarjetas() {
+  String s = "[";
+  for (int i = 0; i < nTarjetas; i++) {
+    if (i) s += ',';
+    s += "{\"uid\":" + js(tarjetas[i].uid) + ",\"nombre\":" + js(tarjetas[i].nombre) + "}";
+  }
+  enviarJSON(s + "]");
+}
+
+void apiRegistrar() {
+  String nombre = server.arg("nombre");
+  nombre.trim();
+  if (nombre.length() == 0 || nombre.length() > 20) return responderError("Escribe un nombre de hasta 20 letras");
+  nombreRegistro = nombre;
+  modoRegistro = true;
+  registroHasta = millis() + TIEMPO_REGISTRO_MS;
+  evento('s', "Esperando la tarjeta de " + nombre);
+  lcdMostrar("MODO REGISTRO", "Acerque tarjeta");
+  responderOk();
+}
+
+void apiCancelarRegistro() {
+  if (modoRegistro) { modoRegistro = false; evento('s', "Registro cancelado"); lcdReposo(); }
+  responderOk();
+}
+
+void apiBorrarTarjeta() {
+  int i = buscarTarjeta(server.arg("uid"));
+  if (i < 0) return responderError("Esa tarjeta no está registrada");
+  String nombre = tarjetas[i].nombre;
+  for (int k = i; k < nTarjetas - 1; k++) tarjetas[k] = tarjetas[k + 1];
+  nTarjetas--;
+  guardarTarjetas();
+  evento('t', "Tarjeta de " + nombre + " eliminada");
+  responderOk();
+}
+
+void apiLuz() {
+  String n = server.arg("n");
+  bool on = server.arg("on") == "1";
+  if (n == "todas") { for (int i = 0; i < 3; i++) ponerLuz(i, on); return responderOk(); }
+  int i = n.toInt();
+  if (n.length() != 1 || i < 0 || i > 2) return responderError("Luz no válida");
+  ponerLuz(i, on);
+  responderOk();
+}
+
+void apiCochera() {
+  String a = server.arg("accion");
+  if (a == "abrir") moverCochera(true);
+  else if (a == "cerrar") moverCochera(false);
+  else return responderError("Usa accion=abrir o accion=cerrar");
+  responderOk();
+}
+
+void apiAbrirPuerta() {
+  evento('a', "Acceso abierto desde la app");
+  concederAcceso("ACCESO REMOTO", "Pase, por favor");
+  responderOk();
+}
+
+void apiAlarma() {
+  String a = server.arg("accion");
+  if (a == "silenciar") apagarAlarma("Alarma silenciada desde la app");
+  else if (a == "armar") { armada = true; evento('s', "Alarma activada"); }
+  else if (a == "desarmar") { armada = false; apagarAlarma("Alarma silenciada desde la app"); evento('s', "Alarma desactivada"); }
+  else return responderError("Usa silenciar, armar o desarmar");
+  responderOk();
+}
+
+void apiHora() {
+  uint32_t epoch = strtoul(server.arg("epoch").c_str(), nullptr, 10);
+  if (epoch < 1700000000UL) return responderError("Hora no válida");
+  bool primera = horaBase == 0;
+  horaBase = epoch; horaBaseMs = millis();
+  if (primera) evento('s', "Hora sincronizada con el celular");
+  responderOk();
+}
+
+void paginaApp() {
+  server.sendHeader("Cache-Control", "no-cache");
+  server.send_P(200, "text/html; charset=utf-8", WEB_APP);
+}
+
+// Cualquier otra dirección lleva a la app (así el celular abre el portal solo)
+void noEncontrado() {
+  if (server.uri().startsWith("/api/")) return enviarJSON("{\"ok\":false,\"error\":\"No existe\"}", 404);
+  server.sendHeader("Location", "http://192.168.4.1/", true);
+  server.send(302, "text/plain", "");
+}
+
+void iniciarWeb() {
+  server.on("/", HTTP_GET, paginaApp);
+  server.on("/api/estado", HTTP_GET, apiEstado);
+  server.on("/api/eventos", HTTP_GET, apiEventos);
+  server.on("/api/tarjetas", HTTP_GET, apiTarjetas);
+  server.on("/api/tarjetas/registrar", HTTP_POST, apiRegistrar);
+  server.on("/api/tarjetas/cancelar", HTTP_POST, apiCancelarRegistro);
+  server.on("/api/tarjetas/borrar", HTTP_POST, apiBorrarTarjeta);
+  server.on("/api/luz", HTTP_POST, apiLuz);
+  server.on("/api/cochera", HTTP_POST, apiCochera);
+  server.on("/api/puerta/abrir", HTTP_POST, apiAbrirPuerta);
+  server.on("/api/alarma", HTTP_POST, apiAlarma);
+  server.on("/api/hora", HTTP_POST, apiHora);
+  server.onNotFound(noEncontrado);
+  server.begin();
+}
+
+void iniciarWiFi() {
+  WiFi.mode(WIFI_AP);
+  WiFi.softAPConfig(IPAddress(192, 168, 4, 1), IPAddress(192, 168, 4, 1), IPAddress(255, 255, 255, 0));
+  WiFi.softAP(AP_SSID, AP_PASS, AP_CANAL, 0, AP_MAX_EQUIPOS);
+  WiFi.setSleep(false);
+  dns.start(53, "*", WiFi.softAPIP());
+  Serial.printf("Wi-Fi \"%s\" listo · abre http://%s\n", AP_SSID, WiFi.softAPIP().toString().c_str());
+}
+
+// ------------------------------------------------------------
+void setup() {
+  Serial.begin(115200);
+  delay(200);
+  Serial.println("\nEdificio IoT · Residencial 25 · v" VERSION);
+
+  pinMode(PIN_PUERTA, INPUT_PULLUP);
+  for (uint8_t p : {PIN_BUZZER, PIN_LED_VERDE, PIN_LED_ROJO, PIN_LUZ_101, PIN_LUZ_201, PIN_LUZ_301}) {
+    pinMode(p, OUTPUT);
+    digitalWrite(p, LOW);
+  }
+
+  iniciarLCD();
+  lcdMostrar(NOMBRE_EDIFICIO, "Iniciando...");
+
+  SPI.begin();
+  rfid.PCD_Init();
+  byte v = rfid.PCD_ReadRegister(MFRC522::VersionReg);
+  rfidOk = v != 0x00 && v != 0xFF;
+  Serial.printf("RC522 version 0x%02X %s\n", v, rfidOk ? "OK" : "(no responde)");
+
+  servo.setPeriodHertz(50);
+  servo.attach(PIN_SERVO, 500, 2400);
+  servo.write(SERVO_CERRADA);
+  servoActivo = true;
+  servoQuieto = millis();
+
+  cargarTarjetas();
+  puertaAbierta = lecturaPuerta();
+
+  iniciarWiFi();
+  iniciarWeb();
+
+  evento('s', String("Sistema iniciado · ") + nTarjetas + " tarjetas registradas");
+  if (!rfidOk) evento('s', "Lector RFID sin respuesta: revisa sus cables");
+  if (!lcd) evento('s', "LCD no encontrado: revisa SDA 21 y SCL 22");
+  lcdReposo();
+}
+
+void loop() {
+  dns.processNextRequest();
+  server.handleClient();
+
+  leerRFID();
+  revisarRC522();
+  revisarPuerta();
+  actualizarServo();
+  actualizarBuzzer();
+  actualizarLeds();
+
+  if (modoRegistro && !vigente(registroHasta)) {
+    modoRegistro = false;
+    evento('s', "Se acabó el tiempo para registrar la tarjeta");
+    lcdReposo();
+  }
+  if (lcdHasta && !vigente(lcdHasta)) { lcdHasta = 0; lcdReposo(); }
+
+  // cada 30 s el LCD se reinicia por si algo lo desconfiguró
+  static uint32_t ultimoRepinte = 0;
+  if (millis() - ultimoRepinte > 30000) { ultimoRepinte = millis(); reiniciarLCD(); }
+}
