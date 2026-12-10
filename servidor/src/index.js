@@ -294,6 +294,11 @@ app.post("/api/tarjetas/cancelar", cargarUsuario, soloAdmin, (req, res) => {
   res.json({ ok: true });
 });
 
+// Tarjetas que el lector conoce pero no son de ningún usuario (por ejemplo, las que el ESP32 tenía antes de conectarse)
+app.get("/api/tarjetas/libres", cargarUsuario, soloAdmin, async (req, res) => {
+  res.json((await pool.query("SELECT id, uid, nombre FROM tarjetas WHERE usuario_id IS NULL ORDER BY id")).rows);
+});
+
 app.delete("/api/tarjetas/:id", cargarUsuario, soloAdmin, async (req, res) => {
   const r = await pool.query("DELETE FROM tarjetas WHERE id = $1 RETURNING uid, nombre", [Number(req.params.id)]);
   if (r.rows[0]) {
@@ -342,16 +347,26 @@ app.post("/api/dispositivo/sync", json, async (req, res) => {
 
     if (tipo === "t" && ev.registro && uid) {
       // el lector leyó una tarjeta en modo registro
-      const ya = await pool.query("SELECT nombre FROM tarjetas WHERE uid = $1", [uid]);
-      if (!ya.rows[0]) {
-        const pendiente = registro && registro.hasta > ahora() ? registro : null;
+      const ya = (await pool.query("SELECT id, usuario_id, nombre FROM tarjetas WHERE uid = $1", [uid])).rows[0];
+      const pendiente = registro && registro.hasta > ahora() ? registro : null;
+      if (!ya) {
         const nombre = pendiente ? pendiente.nombreLcd : String(ev.nombre || "Tarjeta").slice(0, 20);
         await pool.query("INSERT INTO tarjetas (uid, usuario_id, nombre) VALUES ($1, $2, $3)", [uid, pendiente ? pendiente.usuarioId : null, nombre]);
         await subirVersionTarjetas();
         texto = `Tarjeta ${uid} registrada para ${nombre}`;
         usuarioId = pendiente ? pendiente.usuarioId : null;
+      } else if (pendiente && ya.usuario_id !== pendiente.usuarioId) {
+        // la tarjeta ya existía (sin dueño o de otra persona): pasa a ser de quien se está registrando
+        await pool.query("UPDATE tarjetas SET usuario_id = $1, nombre = $2 WHERE id = $3", [pendiente.usuarioId, pendiente.nombreLcd, ya.id]);
+        await subirVersionTarjetas();
+        texto = `Tarjeta ${uid} asignada a ${pendiente.nombreLcd} (antes: ${ya.nombre})`;
+        usuarioId = pendiente.usuarioId;
+      } else if (pendiente) {
+        texto = `La tarjeta ${uid} ya era de ${ya.nombre}`;
+        usuarioId = pendiente.usuarioId;
       }
-      registro = null;
+      if (usuarioId) departamentoId = (await pool.query("SELECT departamento_id FROM usuarios WHERE id = $1", [usuarioId])).rows[0]?.departamento_id ?? null;
+      if (pendiente || !ya) registro = null;
     } else if (uid) {
       const t = await pool.query("SELECT t.usuario_id, u.departamento_id FROM tarjetas t LEFT JOIN usuarios u ON u.id = t.usuario_id WHERE t.uid = $1", [uid]);
       if (t.rows[0]) { usuarioId = t.rows[0].usuario_id; departamentoId = t.rows[0].departamento_id; }

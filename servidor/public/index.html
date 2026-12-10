@@ -126,6 +126,7 @@ input,select{width:100%;padding:11px 12px;border-radius:10px;border:1px solid va
 /* usuarios */
 .users{display:grid;gap:10px;list-style:none;margin:0;padding:0}
 .user{border:1px solid var(--line);background:var(--sunk);border-radius:14px;padding:12px;display:grid;gap:10px}
+.user.libres{border-style:dashed;background:transparent}
 .user-h{display:flex;justify-content:space-between;gap:10px;align-items:flex-start;flex-wrap:wrap}
 .user-h b{font-size:1rem}
 .user-h small{display:block;color:var(--muted);font-size:.8rem}
@@ -472,7 +473,8 @@ function camara() {
 /* ---------------- usuarios ---------------- */
 let regActivo = false;
 async function cargarUsuarios() {
-  try { usuarios = await api('/api/usuarios'); } catch (e) { return; }
+  let libres = [];
+  try { [usuarios, libres] = await Promise.all([api('/api/usuarios'), api('/api/tarjetas/libres')]); } catch (e) { return; }
   $('#users-n').textContent = usuarios.length === 1 ? '1 usuario' : `${usuarios.length} usuarios`;
   const ul = $('#users');
   if (!usuarios.length) { ul.innerHTML = '<li class="empty">Todavía no hay usuarios.</li>'; return; }
@@ -481,9 +483,17 @@ async function cargarUsuarios() {
       <div class="user-h"><div><b>${esc(u.nombre)}</b><span class="badge ${u.rol === 'admin' ? 'admin' : ''}">${u.rol === 'admin' ? 'Admin' : 'Dpto ' + esc(u.departamento)}</span><small>usuario: ${esc(u.usuario)}</small></div>
         <div class="row"><button class="btn small" type="button" data-act="tarjeta">Registrar tarjeta</button><button class="btn small ghost" type="button" data-act="editar">Editar</button>${u.id === yo.id ? '' : '<button class="btn small danger" type="button" data-act="borrar">Borrar</button>'}</div></div>
       <div class="cards">${u.tarjetas.length ? u.tarjetas.map(t => `<span class="cardchip">${esc(t.uid)}<button type="button" data-tarjeta="${t.id}">Quitar</button></span>`).join('') : '<small style="color:var(--muted);font-size:.8rem">Sin tarjeta</small>'}</div>
-    </li>`).join('');
+    </li>`).join('') + (libres.length ? `
+    <li class="user libres">
+      <div class="user-h"><div><b>Tarjetas sin dueño</b><small>Abren la puerta pero no son de nadie. Para dársela a alguien, toca «Registrar tarjeta» en su usuario y pásala.</small></div></div>
+      <div class="cards">${libres.map(t => `<span class="cardchip">${esc(t.uid)} · ${esc(t.nombre)}<button type="button" data-tarjeta="${t.id}">Quitar</button></span>`).join('')}</div>
+    </li>` : '');
   ul.querySelectorAll('.user').forEach(li => {
     const u = usuarios.find(x => x.id === +li.dataset.id);
+    if (!u) {   // bloque de tarjetas sin dueño
+      li.querySelectorAll('[data-tarjeta]').forEach(quitarTarjeta);
+      return;
+    }
     li.querySelector('[data-act="tarjeta"]').addEventListener('click', async () => {
       try { const r = await api('/api/tarjetas/registrar', { method: 'POST', body: { usuario_id: u.id } }); regActivo = true; toast(r.enLinea ? 'Acerca la tarjeta al lector' : 'El edificio está sin conexión: la orden llegará cuando se conecte'); } catch (e) { toast(e.message); }
     });
@@ -493,10 +503,13 @@ async function cargarUsuarios() {
       if (!b.dataset.sure) { b.dataset.sure = '1'; b.textContent = '¿Seguro?'; setTimeout(() => { b.dataset.sure = ''; b.textContent = 'Borrar'; }, 3000); return; }
       try { await api(`/api/usuarios/${u.id}`, { method: 'DELETE' }); toast(`${u.nombre} borrado`); cargarUsuarios(); } catch (e) { toast(e.message); }
     });
-    li.querySelectorAll('[data-tarjeta]').forEach(t => t.addEventListener('click', async () => {
-      if (!t.dataset.sure) { t.dataset.sure = '1'; t.textContent = '¿Seguro?'; setTimeout(() => { t.dataset.sure = ''; t.textContent = 'Quitar'; }, 3000); return; }
-      try { await api(`/api/tarjetas/${t.dataset.tarjeta}`, { method: 'DELETE' }); toast('Tarjeta quitada'); cargarUsuarios(); } catch (e) { toast(e.message); }
-    }));
+    li.querySelectorAll('[data-tarjeta]').forEach(quitarTarjeta);
+  });
+}
+function quitarTarjeta(t) {
+  t.addEventListener('click', async () => {
+    if (!t.dataset.sure) { t.dataset.sure = '1'; t.textContent = '¿Seguro?'; setTimeout(() => { t.dataset.sure = ''; t.textContent = 'Quitar'; }, 3000); return; }
+    try { await api(`/api/tarjetas/${t.dataset.tarjeta}`, { method: 'DELETE' }); toast('Tarjeta quitada'); cargarUsuarios(); } catch (e) { toast(e.message); }
   });
 }
 $('#reg-stop').addEventListener('click', async () => { regActivo = false; await api('/api/tarjetas/cancelar', { method: 'POST' }); toast('Registro cancelado'); });
