@@ -110,7 +110,14 @@ input,select{width:100%;padding:11px 12px;border-radius:10px;border:1px solid va
 .garage{display:flex;align-items:center;gap:12px}
 .gdeg{font:600 .9rem var(--mono);min-width:44px;text-align:right}
 .cam{position:relative;aspect-ratio:4/3;background:#0d0f0e;border-radius:12px;overflow:hidden}
-.cam img{width:100%;height:100%;object-fit:cover;display:block}
+.cam img{width:100%;height:100%;object-fit:cover;display:block;transition:transform .25s}
+/* rotación de la cámara: a 90°/270° la imagen queda vertical y se achica para entrar en el recuadro 4:3 */
+.cam img.r180{transform:rotate(180deg)}
+.cam img.r90,.cam img.r270{position:absolute;left:50%;top:50%;width:75%;height:auto;aspect-ratio:4/3;transform:translate(-50%,-50%) rotate(90deg)}
+.cam img.r270{transform:translate(-50%,-50%) rotate(270deg)}
+.thumb.r90,.modal img.r90{transform:rotate(90deg)} .thumb.r180,.modal img.r180{transform:rotate(180deg)} .thumb.r270,.modal img.r270{transform:rotate(270deg)}
+.cam-h{display:flex;align-items:center;gap:10px}
+.btn.rotar{flex:0;min-width:0;white-space:nowrap;padding:6px 10px;font-size:.8rem;border-radius:10px}
 .cam .tag{position:absolute;left:10px;top:9px;font:600 .7rem var(--mono);color:#e9ffe9;text-shadow:0 1px 2px #000;display:flex;align-items:center;gap:6px}
 .cam .tag::before{content:"";width:7px;height:7px;border-radius:50%;background:#ff3b30;animation:pulse 1.2s steps(2) infinite}
 .cam .off{position:absolute;inset:0;display:grid;place-items:center;text-align:center;color:#c9d2cc;font-size:.85rem;padding:20px;background:repeating-linear-gradient(135deg,#141816 0 12px,#181d1a 12px 24px)}
@@ -244,7 +251,7 @@ input,select{width:100%;padding:11px 12px;border-radius:10px;border:1px solid va
         </section>
 
         <section class="card">
-          <div class="card-h"><h2>Cámara de la entrada</h2><span id="cam-s">ESP32-CAM</span></div>
+          <div class="card-h"><h2>Cámara de la entrada</h2><div class="cam-h"><span id="cam-s">ESP32-CAM</span><button class="btn rotar" type="button" id="b-rotar" data-admin title="Girar la imagen 90° para todos">↻ 90°</button></div></div>
           <div class="cam">
             <img id="cam" alt="Imagen en vivo de la entrada" hidden>
             <div class="off" id="cam-off"><p><b>Cámara sin señal</b>La ESP32-CAM no está enviando imágenes.</p></div>
@@ -372,7 +379,22 @@ async function poll() {
   pt = setTimeout(poll, 1000);
 }
 function chip(sel, txt, cls) { const c = $(sel); c.className = 'chip' + (cls ? ' ' + cls : ''); c.querySelector('b').textContent = txt; }
+let rotacion = 0;
+function aplicarRotacion(r) {
+  rotacion = r || 0;
+  const clase = rotacion ? 'r' + rotacion : '';
+  for (const img of [$('#cam'), $('#m-foto-img'), ...document.querySelectorAll('.thumb')]) {
+    img.classList.remove('r90', 'r180', 'r270');
+    if (clase) img.classList.add(clase);
+  }
+}
+$('#b-rotar').addEventListener('click', async () => {
+  try { const r = await api('/api/camara/rotar', { method: 'POST', body: {} }); aplicarRotacion(r.rotacion); toast(`Cámara girada a ${r.rotacion}°`); }
+  catch (e) { toast(e.message); }
+});
+
 function pintar(s) {
+  if (s.camaraRotacion !== undefined && s.camaraRotacion !== rotacion) aplicarRotacion(s.camaraRotacion);
   if (pendLuz && Date.now() < pendLuz.t) s.luces.forEach(l => { if (l.indice === pendLuz.n) l.on = pendLuz.on; });
   st = s;
   const admin = yo.rol === 'admin';
@@ -517,6 +539,7 @@ function pintarEventos() {
   ul.innerHTML = eventos.map(e => `
     <li class="ev ${esc(e.tipo)}"><i></i><span>${esc(e.texto)}<small>${fecha(e.creado)}${e.usuario ? ' · ' + esc(e.usuario) : ''}${e.departamento ? ' · Dpto ' + esc(e.departamento) : ''}</small></span>
     ${e.foto_id ? `<img class="thumb" src="/api/fotos/${e.foto_id}" alt="Foto del evento" data-foto="${e.foto_id}" data-t="${esc(e.texto)} · ${fecha(e.creado)}" loading="lazy">` : '<span></span>'}</li>`).join('');
+  aplicarRotacion(rotacion);
   ul.querySelectorAll('[data-foto]').forEach(img => img.addEventListener('click', () => { $('#m-foto-img').src = img.src; $('#m-foto-t').textContent = img.dataset.t; $('#m-foto').hidden = false; }));
 }
 $('#m-foto').addEventListener('click', () => $('#m-foto').hidden = true);

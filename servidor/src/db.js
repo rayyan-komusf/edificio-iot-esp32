@@ -56,7 +56,7 @@ CREATE TABLE IF NOT EXISTS ajustes (
 
 INSERT INTO departamentos (codigo, indice) VALUES ('101', 0), ('201', 1), ('301', 2)
 ON CONFLICT (codigo) DO NOTHING;
-INSERT INTO ajustes (clave, valor) VALUES ('tarjetas_version', '1')
+INSERT INTO ajustes (clave, valor) VALUES ('tarjetas_version', '1'), ('camara_rotacion', '0')
 ON CONFLICT (clave) DO NOTHING;
 `;
 

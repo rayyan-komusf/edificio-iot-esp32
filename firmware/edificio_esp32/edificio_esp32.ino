@@ -595,6 +595,16 @@ void iniciarWeb() {
   server.begin();
 }
 
+#if NUBE_ACTIVA
+// El nombre del Wi-Fi se busca sin importar mayúsculas ("IPHONE DE RAYYAN" = "iPhone de Rayyan")
+String ssidInternet = WIFI_INTERNET_SSID;
+void elegirSsid(int n) {
+  for (int i = 0; i < n; i++)
+    if (WiFi.SSID(i).equalsIgnoreCase(WIFI_INTERNET_SSID)) { ssidInternet = WiFi.SSID(i); break; }
+  WiFi.scanDelete();
+}
+#endif
+
 void iniciarWiFi() {
   // AP + STA: el edificio sigue creando su propio Wi-Fi (modo local, sin internet)
   // y además, si hay secretos.h, se conecta a un Wi-Fi con internet para la web.
@@ -606,8 +616,10 @@ void iniciarWiFi() {
   Serial.printf("Wi-Fi \"%s\" listo · abre http://%s\n", AP_SSID, WiFi.softAPIP().toString().c_str());
 #if NUBE_ACTIVA
   WiFi.setAutoReconnect(true);
-  WiFi.begin(WIFI_INTERNET_SSID, WIFI_INTERNET_PASS);
-  Serial.printf("Conectando a \"%s\" para la web https://%s ...\n", WIFI_INTERNET_SSID, NUBE_HOST);
+  int n = WiFi.scanNetworks();
+  elegirSsid(n);
+  WiFi.begin(ssidInternet.c_str(), WIFI_INTERNET_PASS);
+  Serial.printf("Conectando a \"%s\" para la web https://%s ...\n", ssidInternet.c_str(), NUBE_HOST);
 #endif
 }
 
@@ -753,7 +765,7 @@ void iniciarNube() {
 
 void atenderNube() {
   static uint32_t ultimoEnvio = 0, ultimoIntentoWifi = 0;
-  static bool avisado = false;
+  static bool avisado = false, escaneando = false;
   bool conectado = WiFi.status() == WL_CONNECTED;
   if (conectado != avisado) {
     avisado = conectado;
@@ -761,9 +773,19 @@ void atenderNube() {
     else Serial.println("[nube] sin internet: el edificio sigue funcionando en modo local");
   }
   // sin internet: reintenta cada minuto (no más seguido, para no molestar al Wi-Fi local)
-  if (!conectado && millis() - ultimoIntentoWifi > 60000) {
+  // (la búsqueda de redes es en segundo plano para no frenar el lector ni la alarma)
+  if (!conectado && !escaneando && millis() - ultimoIntentoWifi > 60000) {
     ultimoIntentoWifi = millis();
-    WiFi.begin(WIFI_INTERNET_SSID, WIFI_INTERNET_PASS);
+    escaneando = WiFi.scanNetworks(true) == WIFI_SCAN_RUNNING;
+    if (!escaneando) WiFi.begin(ssidInternet.c_str(), WIFI_INTERNET_PASS);
+  }
+  if (escaneando) {
+    int n = WiFi.scanComplete();
+    if (n != WIFI_SCAN_RUNNING) {
+      escaneando = false;
+      elegirSsid(n > 0 ? n : 0);
+      WiFi.begin(ssidInternet.c_str(), WIFI_INTERNET_PASS);
+    }
   }
 
   bool listo = false; String r; bool ok = false;

@@ -38,7 +38,7 @@ const dispositivo = { estado: null, ultimoContacto: 0 };
 let comandos = [];              // órdenes que el ESP32 recoge en su próxima sincronización
 let siguienteComando = 1;
 let registro = null;            // { usuarioId, nombreLcd, hasta } mientras se espera una tarjeta nueva
-const camara = { frame: null, ts: 0, vistaHasta: 0 };
+const camara = { frame: null, ts: 0, vistaHasta: 0, rotacion: 0 };   // rotación en grados: 0, 90, 180 o 270
 let fotosPendientes = [];       // [{ eventoId, hasta }]
 
 const ahora = () => Date.now();
@@ -140,6 +140,7 @@ app.get("/api/estado", cargarUsuario, (req, res) => {
     enLinea: enLinea(),
     haceSeg: dispositivo.ultimoContacto ? Math.round((ahora() - dispositivo.ultimoContacto) / 1000) : null,
     camaraEnLinea: ahora() - camara.ts < 15000,
+    camaraRotacion: camara.rotacion,
     luces: lucesVisibles,
     cochera: e ? e.cochera : null,
     angulo: e ? e.angulo : 0,
@@ -197,6 +198,13 @@ app.get("/api/camara/ultima.jpg", cargarUsuario, (req, res) => {
   if (!camara.frame || ahora() - camara.ts > 15000) return res.status(404).json({ error: "La cámara no está enviando imágenes" });
   res.set("Cache-Control", "no-store");
   res.type("jpeg").send(camara.frame);
+});
+
+// Gira la imagen de la cámara 90° (para todos), por si la cámara quedó montada de lado
+app.post("/api/camara/rotar", cargarUsuario, soloAdmin, async (req, res) => {
+  camara.rotacion = (camara.rotacion + 90) % 360;
+  await pool.query("UPDATE ajustes SET valor = $1 WHERE clave = 'camara_rotacion'", [String(camara.rotacion)]);
+  res.json({ ok: true, rotacion: camara.rotacion });
 });
 
 // ------------------------------------------------------------------ administración
@@ -402,6 +410,7 @@ async function crearAdmin() {
 (async () => {
   await preparar();
   await crearAdmin();
+  camara.rotacion = Number((await pool.query("SELECT valor FROM ajustes WHERE clave = 'camara_rotacion'")).rows[0].valor) || 0;
   // fotos de más de 30 días se borran para no llenar la base de datos
   setInterval(() => pool.query("DELETE FROM fotos WHERE creado < now() - interval '30 days'").catch(() => {}), 3600 * 1000);
   app.listen(PUERTO, () => console.log(`Edificio IoT escuchando en el puerto ${PUERTO}`));

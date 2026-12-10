@@ -186,8 +186,13 @@ bool conectarInternet() {
 #if NUBE_ACTIVA
   WiFi.mode(WIFI_STA);
   WiFi.setSleep(false);
-  WiFi.begin(WIFI_INTERNET_SSID, WIFI_INTERNET_PASS);
-  Serial.printf("Buscando \"%s\" (internet)", WIFI_INTERNET_SSID);
+  // el nombre se busca sin importar mayúsculas ("IPHONE DE RAYYAN" = "iPhone de Rayyan")
+  String ssid = WIFI_INTERNET_SSID;
+  int n = WiFi.scanNetworks();
+  for (int i = 0; i < n; i++) if (WiFi.SSID(i).equalsIgnoreCase(WIFI_INTERNET_SSID)) { ssid = WiFi.SSID(i); break; }
+  WiFi.scanDelete();
+  WiFi.begin(ssid.c_str(), WIFI_INTERNET_PASS);
+  Serial.printf("Buscando \"%s\" (internet)", ssid.c_str());
   for (int i = 0; i < 30 && WiFi.status() != WL_CONNECTED; i++) { delay(500); Serial.print('.'); }
   if (WiFi.status() == WL_CONNECTED) {
     Serial.printf(" listo · IP %s · subiendo a https://%s\n", WiFi.localIP().toString().c_str(), NUBE_HOST);
