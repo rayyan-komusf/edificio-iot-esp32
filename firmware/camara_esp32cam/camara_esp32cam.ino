@@ -7,11 +7,25 @@
     http://192.168.4.50:81/stream video en vivo (lo usa la app)
     http://192.168.4.50/capture   una foto JPG
     http://192.168.4.50/flash?on=1  prende (on=0 apaga) el LED flash
+  Con secretos.h (modo web): al arrancar intenta primero el Wi-Fi con internet y,
+  si lo encuentra, sube una imagen a https://NUBE_HOST cada 0,7-2 s (la web la muestra
+  y guarda la foto de cada entrada). Si no hay internet, usa la red del edificio como antes.
   No necesita librerías extra.
 */
 #include <WiFi.h>
+#include <WiFiClientSecure.h>
+#include <HTTPClient.h>
 #include "esp_camera.h"
 #include "esp_http_server.h"
+#include "ca_nube.h"
+#if __has_include("secretos.h")
+  #include "secretos.h"
+  #define NUBE_ACTIVA 1
+#else
+  #define NUBE_ACTIVA 0
+#endif
+
+bool modoNube = false;     // true = conectada al Wi-Fi con internet
 
 // ---- Debe coincidir con config.h del ESP32 del edificio ----
 const char* WIFI_SSID = "Residencial-25";
@@ -167,6 +181,57 @@ void iniciarServidores() {
   }
 }
 
+// Intenta el Wi-Fi con internet (15 s). Si no aparece, se queda en la red local del edificio.
+bool conectarInternet() {
+#if NUBE_ACTIVA
+  WiFi.mode(WIFI_STA);
+  WiFi.setSleep(false);
+  WiFi.begin(WIFI_INTERNET_SSID, WIFI_INTERNET_PASS);
+  Serial.printf("Buscando \"%s\" (internet)", WIFI_INTERNET_SSID);
+  for (int i = 0; i < 30 && WiFi.status() != WL_CONNECTED; i++) { delay(500); Serial.print('.'); }
+  if (WiFi.status() == WL_CONNECTED) {
+    Serial.printf(" listo · IP %s · subiendo a https://%s\n", WiFi.localIP().toString().c_str(), NUBE_HOST);
+    return true;
+  }
+  Serial.println(" no está: uso la red del edificio");
+  WiFi.disconnect(true);
+  delay(200);
+#endif
+  return false;
+}
+
+#if NUBE_ACTIVA
+// Sube la imagen actual. El servidor responde cuánto esperar: 0,7 s si alguien está
+// mirando o si hay una entrada esperando foto; 2 s si nadie mira.
+uint32_t subirImagen() {
+  static WiFiClientSecure cliente;
+  static HTTPClient http;
+  static bool listo = false;
+  if (!listo) { cliente.setCACert(CA_NUBE); http.setReuse(true); listo = true; }
+
+  camera_fb_t* fb = esp_camera_fb_get();
+  if (!fb) return 1000;
+  uint32_t espera = 2000;
+  if (http.begin(cliente, NUBE_HOST, 443, "/api/camara/frame", true)) {
+    http.setTimeout(8000);
+    http.addHeader("Content-Type", "image/jpeg");
+    http.addHeader("X-Token", TOKEN_CAMARA);
+    int codigo = http.POST(fb->buf, fb->len);
+    if (codigo == 200) {
+      String r = http.getString();
+      int i = r.indexOf("\"espera\":");
+      if (i >= 0) espera = constrain(r.substring(i + 9).toInt(), 300, 5000);
+    } else {
+      Serial.printf("[nube] error %d\n", codigo);
+      http.end();
+      espera = 3000;
+    }
+  }
+  esp_camera_fb_return(fb);
+  return espera;
+}
+#endif
+
 void conectarWiFi() {
   WiFi.mode(WIFI_STA);
   WiFi.config(IP_CAMARA, PUERTA_ENLACE, MASCARA);
@@ -188,12 +253,28 @@ void setup() {
     delay(3000);
     ESP.restart();
   }
-  conectarWiFi();
+  modoNube = conectarInternet();
+  if (!modoNube) conectarWiFi();
   iniciarServidores();
-  Serial.println("Video en http://192.168.4.50:81/stream");
+  Serial.printf("Video en http://%s:81/stream\n", WiFi.localIP().toString().c_str());
 }
 
 void loop() {
+#if NUBE_ACTIVA
+  if (modoNube) {
+    static uint32_t proxima = 0, sinRed = 0;
+    if (WiFi.status() != WL_CONNECTED) {
+      if (!sinRed) sinRed = millis();
+      if (millis() - sinRed > 60000) ESP.restart();   // un minuto sin internet: reinicia y vuelve a elegir red
+      delay(200);
+      return;
+    }
+    sinRed = 0;
+    if ((int32_t)(millis() - proxima) >= 0) proxima = millis() + subirImagen();
+    delay(20);
+    return;
+  }
+#endif
   static uint32_t ultimaRevision = 0;
   if (millis() - ultimaRevision > 5000) {
     ultimaRevision = millis();

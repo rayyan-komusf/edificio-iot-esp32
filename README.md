@@ -80,6 +80,11 @@ La guía paso a paso del armado está en [docs/GUIA-ARMADO.md](docs/GUIA-ARMADO.
 │   │   └── camara_esp32cam.ino        Programa de la cámara
 │   └── diagnostico/
 │       └── diagnostico.ino            Prueba cada componente por separado
+├── servidor/                          Web en internet (https://edificio.rayyan.pe): Node.js + PostgreSQL
+│   ├── src/index.js                   API, sesiones, roles y sincronización con el ESP32 y la cámara
+│   ├── src/db.js                      Tablas de PostgreSQL (se crean solas al arrancar)
+│   ├── public/index.html              Panel web (administrador y residentes)
+│   └── Dockerfile                     Imagen para EasyPanel
 ├── tools/
 │   ├── generar_web_app.py             Empaqueta app/index.html en web_app.h
 │   └── monitor_serie.py               Monitor serie en vivo con colores
@@ -114,6 +119,28 @@ arduino-cli upload --fqbn esp32:esp32:esp32:UploadSpeed=115200 -p /dev/cu.usbser
 ```bash
 arduino-cli upload --fqbn esp32:esp32:esp32cam --upload-property upload.speed=115200 -p /dev/cu.usbserial-XXXX firmware/camara_esp32cam
 ```
+
+## Web en internet (administrador y residentes)
+
+Además del modo local, el edificio se sincroniza con **https://edificio.rayyan.pe**:
+
+| Quién | Qué puede hacer |
+|---|---|
+| **Administrador** | Crea un usuario por departamento, registra sus tarjetas, ve **todos los eventos de entrada con la foto** de la cámara, abre la puerta, arma o silencia la alarma, controla todas las luces, la cochera y la cámara |
+| **Residente** | Controla **solo la luz de su piso**, la cochera y ve la cámara de la entrada |
+
+Cómo se conecta:
+
+1. El ESP32 del edificio trabaja en **AP + STA**: sigue creando su Wi‑Fi `Residencial-25` (modo local, sin internet) y además se conecta a un Wi‑Fi con internet (router o hotspot del celular).
+2. Cada segundo hace `POST /api/dispositivo/sync` (HTTPS, con token): manda su estado y sus eventos, y recibe las órdenes de la web y la lista de tarjetas. Esto corre en una tarea aparte (núcleo 0): si internet falla, el acceso, la alarma y el portón siguen igual, y los eventos se guardan para subirlos después.
+3. La ESP32‑CAM, si encuentra el Wi‑Fi con internet, sube una imagen cada 0,7–2 s a `POST /api/camara/frame`. Cuando hay un acceso, un acceso denegado o una alarma, el servidor guarda esa imagen como **foto del evento**.
+4. Sin internet todo sigue funcionando en la app local `http://192.168.4.1` (la cámara vuelve a la red del edificio).
+
+Para activarlo, copia `secretos.ejemplo.h` como `secretos.h` en `firmware/edificio_esp32/` y en `firmware/camara_esp32cam/`, llena el Wi‑Fi con internet y los tokens, y sube los programas. `secretos.h` no se sube a GitHub. La primera vez el ESP32 sube a la web las tarjetas que ya tenía guardadas; desde ahí la lista de tarjetas la manda la web.
+
+El ESP32 necesita la librería **ArduinoJson** (7.x) para esta parte.
+
+**Servidor**: Node.js 22 + Express 5, PostgreSQL 16, contraseñas con bcrypt, sesión con JWT en cookie `httpOnly`, desplegado con Docker en EasyPanel. Variables de entorno en `servidor/.env.ejemplo`.
 
 ## Uso
 
@@ -195,7 +222,8 @@ python3 tools/monitor_serie.py
 - El video llega a un solo celular a la vez.
 - No hay cerradura física: el acceso es una ventana de 7 s sin alarma.
 - Los eventos se borran al apagar; las tarjetas se conservan.
-- El control remoto funciona solo dentro del alcance de la red del ESP32.
+- Sin internet, el control remoto funciona solo dentro del alcance de la red del ESP32, y la app local no pide contraseña (es el modo de emergencia).
+- La web muestra la cámara como imágenes cada 0,7 s, no como video continuo.
 
 ## Fotos del montaje
 

@@ -11,3 +11,10 @@ build/
 *.bin
 *.elf
 __pycache__/
+
+# Informe con datos de los integrantes (no se publica)
+informe/
+secretos.h
+servidor/.env
+servidor/node_modules/
+credenciales-nube.txt

@@ -24,8 +24,18 @@
 #include <ESP32Servo.h>
 #include "config.h"
 #include "web_app.h"
+#include <WiFiClientSecure.h>
+#include <HTTPClient.h>
+#include <ArduinoJson.h>
+#include "ca_nube.h"
+#if __has_include("secretos.h")
+  #include "secretos.h"
+  #define NUBE_ACTIVA 1
+#else
+  #define NUBE_ACTIVA 0      // sin secretos.h el edificio trabaja solo en modo local
+#endif
 
-#define VERSION "1.0"
+#define VERSION "2.0"
 
 WebServer server(80);
 DNSServer dns;
@@ -76,8 +86,23 @@ Evento eventos[MAX_EV];
 int evHead = 0, evCount = 0;
 uint32_t evSig = 1;
 
+// Eventos que faltan subir a la nube (si no hay internet se guardan aquí y se mandan después)
+struct EvNube { char tipo; String texto; String uid; bool registro; String nombre; };
+const int MAX_NUBE = 24;
+EvNube porSubir[MAX_NUBE];
+int nPorSubir = 0;
+int nubeEnviados = 0;     // cuántos de la cola van en el envío que está en camino
+
 // tipos: a acceso · d denegado · x alarma · p puerta · l luz · c cochera · t tarjeta · s sistema
-void evento(char tipo, const String& texto) {
+void evento(char tipo, const String& texto, const String& uid = "", bool registro = false, const String& nombre = "") {
+  if (NUBE_ACTIVA) {
+    if (nPorSubir == MAX_NUBE) {            // cola llena: se pierde el más antiguo
+      for (int k = 1; k < MAX_NUBE; k++) porSubir[k - 1] = porSubir[k];
+      nPorSubir--;
+      if (nubeEnviados > 0) nubeEnviados--;
+    }
+    porSubir[nPorSubir++] = {tipo, texto, uid, registro, nombre};
+  }
   Evento& e = eventos[evHead];
   e.id = evSig++;
   e.seg = ahoraSeg();
@@ -293,7 +318,7 @@ void registrarTarjeta(const String& uid) {
   modoRegistro = false;
   int i = buscarTarjeta(uid);
   if (i >= 0) {
-    evento('t', "La tarjeta " + uid + " ya era de " + tarjetas[i].nombre);
+    evento('t', "La tarjeta " + uid + " ya era de " + tarjetas[i].nombre, uid, true, tarjetas[i].nombre);
     lcdMostrar("YA REGISTRADA", tarjetas[i].nombre, 3000);
   } else if (nTarjetas >= MAX_TARJETAS) {
     evento('t', "No hay espacio para más tarjetas");
@@ -303,7 +328,7 @@ void registrarTarjeta(const String& uid) {
     tarjetas[nTarjetas].nombre = nombreRegistro;
     nTarjetas++;
     guardarTarjetas();
-    evento('t', "Tarjeta " + uid + " registrada para " + nombreRegistro);
+    evento('t', "Tarjeta " + uid + " registrada para " + nombreRegistro, uid, true, nombreRegistro);
     lcdMostrar("TARJETA GUARDADA", nombreRegistro, 3000);
     verdeHasta = millis() + 1500;
   }
@@ -331,10 +356,10 @@ void leerRFID() {
   ultimaUid = uid; ultimaMs = millis(); ultimaOk = i >= 0;
   ultimaNombre = i >= 0 ? tarjetas[i].nombre : "";
   if (i >= 0) {
-    evento('a', "Acceso permitido: " + tarjetas[i].nombre);
+    evento('a', "Acceso permitido: " + tarjetas[i].nombre, uid);
     concederAcceso("ACCESO PERMITIDO", "Hola, " + tarjetas[i].nombre);
   } else {
-    evento('d', "Acceso denegado: tarjeta " + uid);
+    evento('d', "Acceso denegado: tarjeta " + uid, uid);
     lcdMostrar("ACCESO DENEGADO", "Tarjeta invalida", 2500);
     rojoHasta = millis() + 2000;
     bip(3, 90, 90);
@@ -467,15 +492,19 @@ void apiTarjetas() {
   enviarJSON(s + "]");
 }
 
+void empezarRegistro(const String& nombre) {
+  nombreRegistro = nombre.substring(0, 20);
+  modoRegistro = true;
+  registroHasta = millis() + TIEMPO_REGISTRO_MS;
+  evento('s', "Esperando la tarjeta de " + nombreRegistro);
+  lcdMostrar("MODO REGISTRO", "Acerque tarjeta");
+}
+
 void apiRegistrar() {
   String nombre = server.arg("nombre");
   nombre.trim();
   if (nombre.length() == 0 || nombre.length() > 20) return responderError("Escribe un nombre de hasta 20 letras");
-  nombreRegistro = nombre;
-  modoRegistro = true;
-  registroHasta = millis() + TIEMPO_REGISTRO_MS;
-  evento('s', "Esperando la tarjeta de " + nombre);
-  lcdMostrar("MODO REGISTRO", "Acerque tarjeta");
+  empezarRegistro(nombre);
   responderOk();
 }
 
@@ -567,13 +596,193 @@ void iniciarWeb() {
 }
 
 void iniciarWiFi() {
-  WiFi.mode(WIFI_AP);
+  // AP + STA: el edificio sigue creando su propio Wi-Fi (modo local, sin internet)
+  // y además, si hay secretos.h, se conecta a un Wi-Fi con internet para la web.
+  WiFi.mode(NUBE_ACTIVA ? WIFI_AP_STA : WIFI_AP);
   WiFi.softAPConfig(IPAddress(192, 168, 4, 1), IPAddress(192, 168, 4, 1), IPAddress(255, 255, 255, 0));
   WiFi.softAP(AP_SSID, AP_PASS, AP_CANAL, 0, AP_MAX_EQUIPOS);
   WiFi.setSleep(false);
   dns.start(53, "*", WiFi.softAPIP());
   Serial.printf("Wi-Fi \"%s\" listo · abre http://%s\n", AP_SSID, WiFi.softAPIP().toString().c_str());
+#if NUBE_ACTIVA
+  WiFi.setAutoReconnect(true);
+  WiFi.begin(WIFI_INTERNET_SSID, WIFI_INTERNET_PASS);
+  Serial.printf("Conectando a \"%s\" para la web https://%s ...\n", WIFI_INTERNET_SSID, NUBE_HOST);
+#endif
 }
+
+// ------------------------------------------------------------
+//  Nube (https://NUBE_HOST): cada segundo el edificio manda su estado y sus
+//  eventos, y recibe las órdenes de la web y la lista de tarjetas.
+//  La conexión HTTPS corre en una tarea aparte (núcleo 0) para que el
+//  lector, la alarma y el portón nunca esperen a internet.
+// ------------------------------------------------------------
+#if NUBE_ACTIVA
+SemaphoreHandle_t nubeMutex;
+String nubeSalida, nubeRespuesta;
+volatile bool nubePedido = false, nubeListo = false, nubeConectada = false;
+uint32_t tvLocal = 0;
+uint32_t nubeUltimoOk = 0;
+
+void tareaNube(void*) {
+  WiFiClientSecure cliente;
+  cliente.setCACert(CA_NUBE);
+  HTTPClient http;
+  http.setReuse(true);
+  for (;;) {
+    if (!nubePedido || WiFi.status() != WL_CONNECTED) { vTaskDelay(pdMS_TO_TICKS(50)); continue; }
+    xSemaphoreTake(nubeMutex, portMAX_DELAY);
+    String cuerpo = nubeSalida;
+    xSemaphoreGive(nubeMutex);
+
+    String r;
+    int codigo = -1;
+    if (http.begin(cliente, NUBE_HOST, 443, "/api/dispositivo/sync", true)) {
+      http.setTimeout(6000);
+      http.addHeader("Content-Type", "application/json");
+      http.addHeader("X-Token", TOKEN_DISPOSITIVO);
+      codigo = http.POST(cuerpo);
+      if (codigo == 200) r = http.getString();
+      else http.end();             // si falló, la próxima vez abre una conexión nueva
+    }
+    if (codigo != 200) Serial.printf("[nube] error %d\n", codigo);
+
+    xSemaphoreTake(nubeMutex, portMAX_DELAY);
+    nubeRespuesta = r;
+    nubeConectada = codigo == 200;
+    nubePedido = false;
+    nubeListo = true;
+    xSemaphoreGive(nubeMutex);
+  }
+}
+
+// Prepara lo que se manda: estado actual + hasta 10 eventos pendientes
+void prepararEnvio() {
+  JsonDocument d;
+  JsonObject e = d["estado"].to<JsonObject>();
+  e["puerta"] = puertaAbierta ? "abierta" : "cerrada";
+  e["acceso"] = restanteSeg(accesoHasta);
+  e["alarma"] = alarma;
+  e["armada"] = armada;
+  e["cochera"] = estadoCochera();
+  e["angulo"] = abs(servoPos - SERVO_CERRADA);
+  JsonArray l = e["luces"].to<JsonArray>();
+  for (int i = 0; i < 3; i++) l.add(luces[i]);
+  JsonArray lc = e["lcd"].to<JsonArray>();
+  lc.add(a16(lcdL1)); lc.add(a16(lcdL2));
+  e["rfid"] = rfidOk;
+  e["registro"] = modoRegistro ? restanteSeg(registroHasta) : 0;
+  e["uptime"] = millis() / 1000;
+  e["version"] = VERSION;
+
+  nubeEnviados = min(nPorSubir, 10);
+  JsonArray evs = d["eventos"].to<JsonArray>();
+  for (int k = 0; k < nubeEnviados; k++) {
+    JsonObject o = evs.add<JsonObject>();
+    o["tipo"] = String(porSubir[k].tipo);
+    o["texto"] = porSubir[k].texto;
+    if (porSubir[k].uid.length()) o["uid"] = porSubir[k].uid;
+    if (porSubir[k].registro) { o["registro"] = true; o["nombre"] = porSubir[k].nombre; }
+  }
+  d["tv"] = tvLocal;
+
+  String salida;
+  serializeJson(d, salida);
+  xSemaphoreTake(nubeMutex, portMAX_DELAY);
+  nubeSalida = salida;
+  nubePedido = true;
+  xSemaphoreGive(nubeMutex);
+}
+
+void aplicarComando(JsonObject c) {
+  String tipo = c["tipo"] | "";
+  if (tipo == "luz") ponerLuz(c["n"] | -1, (c["on"] | 0) != 0);
+  else if (tipo == "cochera") moverCochera(String(c["accion"] | "") == "abrir");
+  else if (tipo == "puerta") { evento('a', "Acceso abierto desde la web"); concederAcceso("ACCESO REMOTO", "Pase, por favor"); }
+  else if (tipo == "alarma") {
+    String a = c["accion"] | "";
+    if (a == "silenciar") apagarAlarma("Alarma silenciada desde la web");
+    else if (a == "armar") { armada = true; evento('s', "Alarma activada desde la web"); }
+    else if (a == "desarmar") { armada = false; apagarAlarma("Alarma silenciada desde la web"); evento('s', "Alarma desactivada desde la web"); }
+  }
+  else if (tipo == "registrar") empezarRegistro(String(c["nombre"] | "Residente"));
+  else if (tipo == "cancelar_registro") { if (modoRegistro) { modoRegistro = false; evento('s', "Registro cancelado"); lcdReposo(); } }
+}
+
+void procesarRespuesta(const String& r) {
+  // los eventos enviados ya llegaron: se quitan de la cola
+  for (int k = nubeEnviados; k < nPorSubir; k++) porSubir[k - nubeEnviados] = porSubir[k];
+  nPorSubir -= nubeEnviados;
+  nubeEnviados = 0;
+
+  JsonDocument d;
+  if (deserializeJson(d, r)) return;
+  uint32_t hora = d["hora"] | 0;
+  if (hora > 1700000000UL) {
+    bool primera = horaBase == 0;
+    horaBase = hora; horaBaseMs = millis();
+    if (primera) evento('s', "Hora sincronizada con internet");
+  }
+  for (JsonObject c : d["comandos"].as<JsonArray>()) aplicarComando(c);
+
+  // la lista de tarjetas de la web manda (solo llega cuando cambió)
+  if (d["tarjetas"].is<JsonArray>()) {
+    nTarjetas = 0;
+    for (JsonObject t : d["tarjetas"].as<JsonArray>()) {
+      if (nTarjetas >= MAX_TARJETAS) break;
+      tarjetas[nTarjetas].uid = String(t["uid"] | "");
+      tarjetas[nTarjetas].nombre = String(t["nombre"] | "");
+      nTarjetas++;
+    }
+    guardarTarjetas();
+    tvLocal = d["tv"] | 0;
+    prefs.begin("nube", false); prefs.putUInt("tv", tvLocal); prefs.end();
+    Serial.printf("[nube] %d tarjetas actualizadas desde la web\n", nTarjetas);
+  }
+}
+
+void iniciarNube() {
+  prefs.begin("nube", true); tvLocal = prefs.getUInt("tv", 0); prefs.end();
+  // primera vez con la web: sube las tarjetas que ya estaban guardadas en el ESP32
+  if (tvLocal == 0)
+    for (int i = 0; i < nTarjetas; i++)
+      evento('t', "Tarjeta " + tarjetas[i].uid + " de " + tarjetas[i].nombre + " subida a la web", tarjetas[i].uid, true, tarjetas[i].nombre);
+  nubeMutex = xSemaphoreCreateMutex();
+  xTaskCreatePinnedToCore(tareaNube, "nube", 10240, nullptr, 1, nullptr, 0);
+}
+
+void atenderNube() {
+  static uint32_t ultimoEnvio = 0, ultimoIntentoWifi = 0;
+  static bool avisado = false;
+  bool conectado = WiFi.status() == WL_CONNECTED;
+  if (conectado != avisado) {
+    avisado = conectado;
+    if (conectado) evento('s', "Conectado a internet (" + WiFi.localIP().toString() + ")");
+    else Serial.println("[nube] sin internet: el edificio sigue funcionando en modo local");
+  }
+  // sin internet: reintenta cada minuto (no más seguido, para no molestar al Wi-Fi local)
+  if (!conectado && millis() - ultimoIntentoWifi > 60000) {
+    ultimoIntentoWifi = millis();
+    WiFi.begin(WIFI_INTERNET_SSID, WIFI_INTERNET_PASS);
+  }
+
+  bool listo = false; String r; bool ok = false;
+  xSemaphoreTake(nubeMutex, portMAX_DELAY);
+  if (nubeListo) { listo = true; nubeListo = false; r = nubeRespuesta; nubeRespuesta = ""; ok = nubeConectada; }
+  bool ocupado = nubePedido;
+  xSemaphoreGive(nubeMutex);
+  if (listo) {
+    if (ok) { nubeUltimoOk = millis(); procesarRespuesta(r); }
+    else nubeEnviados = 0;          // no llegó: se vuelven a mandar en el próximo intento
+  }
+
+  uint32_t cada = nPorSubir ? 300 : 1000;   // si hay eventos nuevos, se mandan de inmediato
+  if (conectado && !ocupado && !listo && millis() - ultimoEnvio > cada) {
+    ultimoEnvio = millis();
+    prepararEnvio();
+  }
+}
+#endif
 
 // ------------------------------------------------------------
 void setup() {
@@ -607,6 +816,9 @@ void setup() {
 
   iniciarWiFi();
   iniciarWeb();
+#if NUBE_ACTIVA
+  iniciarNube();
+#endif
 
   evento('s', String("Sistema iniciado · ") + nTarjetas + " tarjetas registradas");
   if (!rfidOk) evento('s', "Lector RFID sin respuesta: revisa sus cables");
@@ -624,6 +836,9 @@ void loop() {
   actualizarServo();
   actualizarBuzzer();
   actualizarLeds();
+#if NUBE_ACTIVA
+  atenderNube();
+#endif
 
   if (modoRegistro && !vigente(registroHasta)) {
     modoRegistro = false;

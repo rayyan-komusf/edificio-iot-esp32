@@ -1,0 +1,538 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#EEF0EC">
+<title>Residencial 25</title>
+<style>
+:root{
+  --bg:#EEF0EC; --card:#FAFBF8; --sunk:#E3E7E1; --ink:#161B18; --muted:#5D6760; --line:#D3D9D1;
+  --accent:#24624A; --accent-ink:#fff; --warm:#F2B544; --warm-soft:#FCE9C0; --bad:#B83A26; --bad-soft:#F7DED8; --ok:#2C7A3F;
+  --facade:#B8AE9F; --facade-line:#6E6457; --window:#3B4A52; --street:#4A4D4B;
+  --sans:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;
+  --mono:ui-monospace,"SF Mono",Menlo,Consolas,"Roboto Mono",monospace;
+}
+@media (prefers-color-scheme: dark){:root{
+  --bg:#111513; --card:#1A201D; --sunk:#151A17; --ink:#E6EBE6; --muted:#9BA69E; --line:#2C3530;
+  --accent:#7CC49E; --accent-ink:#0D1B14; --warm:#F5BF55; --warm-soft:#3B3020; --bad:#F27D66; --bad-soft:#3A1F1A; --ok:#6CC28A;
+  --facade:#5E574D; --facade-line:#A39684; --window:#1F272B; --street:#2E312F; color-scheme:dark;}}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0}
+body{background:var(--bg);color:var(--ink);font:15px/1.45 var(--sans);padding:0 16px calc(32px + env(safe-area-inset-bottom))}
+button,input,select{font:inherit;color:inherit}
+button{cursor:pointer}
+button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+h1,h2,h3{margin:0;letter-spacing:-.01em}
+h1{font-size:1.3rem;font-weight:750}
+h2{font-size:.78rem;font-weight:650;text-transform:uppercase;letter-spacing:.07em;color:var(--muted)}
+p{margin:0}
+[hidden]{display:none!important}
+.wrap{max-width:1080px;margin:0 auto}
+
+/* login */
+.login{min-height:100vh;display:grid;place-items:center;padding:24px 0}
+.login form{width:min(380px,100%);background:var(--card);border:1px solid var(--line);border-radius:18px;padding:24px;display:grid;gap:14px}
+.login small{font:500 .72rem var(--mono);letter-spacing:.06em;text-transform:uppercase;color:var(--muted)}
+label{display:grid;gap:5px;font-size:.85rem;font-weight:600}
+input,select{width:100%;padding:11px 12px;border-radius:10px;border:1px solid var(--line);background:var(--bg)}
+.err{color:var(--bad);font-size:.85rem;font-weight:600}
+
+/* barra superior */
+.top{position:sticky;top:0;z-index:5;background:var(--bg);display:flex;align-items:center;justify-content:space-between;gap:10px;padding:calc(12px + env(safe-area-inset-top)) 0 10px;border-bottom:1px solid var(--line)}
+.top small{display:block;font:500 .72rem var(--mono);color:var(--muted);letter-spacing:.06em;text-transform:uppercase}
+.top-r{display:flex;gap:8px;align-items:center}
+.conn{display:inline-flex;align-items:center;gap:7px;font-size:.8rem;font-weight:600;padding:6px 11px;border-radius:999px;background:var(--card);border:1px solid var(--line);white-space:nowrap}
+.conn i{width:8px;height:8px;border-radius:50%;background:var(--muted)}
+.conn.is-ok i{background:var(--ok)} .conn.is-off i{background:var(--bad)}
+.icon-btn{border:1px solid var(--line);background:var(--card);border-radius:999px;padding:6px 11px;font-size:.8rem;font-weight:600}
+.tabs{display:flex;gap:6px;margin-top:12px;overflow-x:auto}
+.tabs button{border:1px solid var(--line);background:var(--card);border-radius:999px;padding:8px 14px;font-weight:600;font-size:.88rem;white-space:nowrap}
+.tabs button[aria-selected="true"]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+
+.banner{margin-top:12px;display:flex;align-items:center;justify-content:space-between;gap:12px;border-radius:14px;padding:12px 14px}
+.banner.alarm{background:var(--bad);color:#fff;animation:pulse 1s steps(2) infinite}
+.banner.alarm button{background:#fff;color:var(--bad);border:0;border-radius:10px;padding:10px 14px;font-weight:700}
+.banner.off{background:var(--bad-soft);border:1px solid var(--bad);color:var(--ink);font-size:.88rem}
+@keyframes pulse{50%{filter:brightness(.82)}}
+
+.layout{display:grid;gap:14px;margin-top:14px}
+@media (min-width:860px){.layout{grid-template-columns:minmax(0,5fr) minmax(0,6fr);align-items:start}.left{position:sticky;top:120px}}
+.left,.right{display:grid;gap:14px;min-width:0}
+.card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:14px;display:grid;gap:12px;min-width:0}
+.card-h{display:flex;justify-content:space-between;align-items:center;gap:10px}
+.card-h span{font-size:.8rem;color:var(--muted)}
+
+#facade{width:100%;height:auto;display:block;max-height:420px}
+#facade .floor .win{fill:var(--window);transition:fill .25s}
+#facade .floor.on .win{fill:var(--warm)}
+#facade .floor .glow{opacity:0;transition:opacity .25s}
+#facade .floor.on .glow{opacity:.55}
+#facade .floor.mine{cursor:pointer}
+#facade .floor.locked .win{opacity:.45}
+#facade .lbl{font:600 11px var(--mono);fill:var(--ink);opacity:.75}
+#facade .gdoor{transition:transform .9s ease;transform-origin:90px 262px}
+#facade .door{transition:transform .4s;transform-origin:182px 300px}
+#facade.alarmed .shell{stroke:var(--bad);stroke-width:4;animation:pulse 1s steps(2) infinite}
+.hint{font-size:.78rem;color:var(--muted);text-align:center}
+.lcd{background:#9CBF3A;border-radius:6px;padding:8px 10px;font:600 1rem/1.25 var(--mono);color:#1B2908;letter-spacing:.06em;box-shadow:inset 0 0 0 3px #1c1f1d;white-space:pre;overflow:hidden}
+.lcd span{display:block}
+
+.chips{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.chip{background:var(--sunk);border:1px solid var(--line);border-radius:12px;padding:9px 10px;display:grid;gap:1px;min-width:0}
+.chip span{font-size:.7rem;color:var(--muted);text-transform:uppercase;letter-spacing:.05em}
+.chip b{font-size:.95rem;font-weight:650;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.chip.ok b{color:var(--ok)} .chip.bad{border-color:var(--bad);background:var(--bad-soft)} .chip.bad b{color:var(--bad)} .chip.warn b{color:var(--warm)}
+.lights{display:grid;grid-template-columns:repeat(auto-fit,minmax(110px,1fr));gap:8px}
+.light{border:1px solid var(--line);background:var(--sunk);border-radius:14px;padding:12px 10px;display:grid;gap:8px;justify-items:start;text-align:left}
+.light b{font-size:.95rem}
+.light small{font-size:.75rem;color:var(--muted)}
+.light.big{padding:18px 16px}
+.light.big b{font-size:1.15rem}
+.sw{width:42px;height:24px;border-radius:999px;background:var(--line);position:relative;transition:background .2s;flex:none}
+.sw::after{content:"";position:absolute;top:3px;left:3px;width:18px;height:18px;border-radius:50%;background:#fff;box-shadow:0 1px 2px rgba(0,0,0,.25);transition:transform .2s}
+[aria-pressed="true"] .sw{background:var(--warm)}
+[aria-pressed="true"] .sw::after{transform:translateX(18px)}
+.light[aria-pressed="true"]{background:var(--warm-soft);border-color:var(--warm)}
+.row{display:flex;gap:8px;flex-wrap:wrap}
+.btn{border:1px solid var(--line);background:var(--sunk);border-radius:12px;padding:11px 14px;font-weight:650;display:inline-flex;align-items:center;justify-content:center;gap:8px;flex:1;min-width:120px}
+.btn.primary{background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}
+.btn.ghost{background:transparent}
+.btn.danger{color:var(--bad);border-color:var(--bad);background:transparent}
+.btn.small{flex:none;min-width:0;padding:7px 11px;font-size:.82rem;border-radius:9px}
+.btn:disabled{opacity:.5;cursor:not-allowed}
+.toggle-row{display:flex;justify-content:space-between;align-items:center;gap:12px;border:1px solid var(--line);background:var(--sunk);border-radius:12px;padding:11px 12px;width:100%;text-align:left}
+.toggle-row b{display:block;font-size:.93rem}
+.toggle-row small{color:var(--muted);font-size:.78rem}
+.toggle-row[aria-pressed="true"] .sw{background:var(--accent)}
+.gbar{flex:1;height:10px;border-radius:999px;background:var(--sunk);border:1px solid var(--line);overflow:hidden}
+.gbar i{display:block;height:100%;background:var(--accent);transition:width .3s}
+.garage{display:flex;align-items:center;gap:12px}
+.gdeg{font:600 .9rem var(--mono);min-width:44px;text-align:right}
+.cam{position:relative;aspect-ratio:4/3;background:#0d0f0e;border-radius:12px;overflow:hidden}
+.cam img{width:100%;height:100%;object-fit:cover;display:block}
+.cam .tag{position:absolute;left:10px;top:9px;font:600 .7rem var(--mono);color:#e9ffe9;text-shadow:0 1px 2px #000;display:flex;align-items:center;gap:6px}
+.cam .tag::before{content:"";width:7px;height:7px;border-radius:50%;background:#ff3b30;animation:pulse 1.2s steps(2) infinite}
+.cam .off{position:absolute;inset:0;display:grid;place-items:center;text-align:center;color:#c9d2cc;font-size:.85rem;padding:20px;background:repeating-linear-gradient(135deg,#141816 0 12px,#181d1a 12px 24px)}
+.cam .off b{display:block;color:#fff;font-size:.95rem;margin-bottom:4px}
+
+/* usuarios */
+.users{display:grid;gap:10px;list-style:none;margin:0;padding:0}
+.user{border:1px solid var(--line);background:var(--sunk);border-radius:14px;padding:12px;display:grid;gap:10px}
+.user-h{display:flex;justify-content:space-between;gap:10px;align-items:flex-start;flex-wrap:wrap}
+.user-h b{font-size:1rem}
+.user-h small{display:block;color:var(--muted);font-size:.8rem}
+.badge{display:inline-block;font:600 .7rem var(--mono);padding:3px 8px;border-radius:999px;background:var(--card);border:1px solid var(--line);margin-left:6px;vertical-align:2px}
+.badge.admin{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.cards{display:flex;flex-wrap:wrap;gap:6px}
+.cardchip{display:inline-flex;align-items:center;gap:6px;background:var(--card);border:1px solid var(--line);border-radius:999px;padding:4px 4px 4px 10px;font:500 .78rem var(--mono)}
+.cardchip button{border:0;background:var(--bad-soft);color:var(--bad);border-radius:999px;padding:3px 8px;font-size:.72rem;font-weight:700}
+.waiting{display:flex;align-items:center;gap:12px;background:var(--warm-soft);border:1px solid var(--warm);border-radius:12px;padding:12px}
+.waiting .ring{width:34px;height:34px;flex:none;border-radius:50%;border:3px solid var(--warm);border-top-color:transparent;animation:spin 1s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+.waiting div{flex:1}
+.form{display:grid;gap:10px;grid-template-columns:1fr 1fr}
+.form .full{grid-column:1/-1}
+@media (max-width:560px){.form{grid-template-columns:1fr}}
+
+/* eventos */
+.events{list-style:none;margin:0;padding:0;display:grid}
+.ev{display:grid;grid-template-columns:10px 1fr auto;gap:10px;align-items:center;padding:10px 2px;border-bottom:1px solid var(--line)}
+.ev:last-child{border-bottom:0}
+.ev i{width:8px;height:8px;border-radius:50%;background:var(--muted)}
+.ev.a i{background:var(--ok)} .ev.d i,.ev.x i{background:var(--bad)} .ev.x{color:var(--bad);font-weight:600}
+.ev.l i{background:var(--warm)} .ev.c i,.ev.t i{background:var(--accent)} .ev.w i{background:var(--ink)}
+.ev small{display:block;font:500 .74rem var(--mono);color:var(--muted)}
+.ev .thumb{width:64px;height:48px;border-radius:8px;object-fit:cover;border:1px solid var(--line);cursor:zoom-in;background:#000}
+.filters{display:flex;gap:6px}
+.modal{position:fixed;inset:0;background:rgba(0,0,0,.75);display:grid;place-items:center;padding:16px;z-index:30}
+.modal img{max-width:100%;max-height:80vh;border-radius:12px}
+.modal p{color:#fff;text-align:center;margin-top:10px;font-size:.9rem}
+.toast{position:fixed;left:50%;bottom:calc(18px + env(safe-area-inset-bottom));transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:10px 16px;border-radius:12px;font-size:.88rem;font-weight:600;max-width:calc(100% - 32px);z-index:40}
+.empty{color:var(--muted);text-align:center;padding:14px;font-size:.88rem}
+@media (prefers-reduced-motion: reduce){*{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <!-- ===================== inicio de sesión ===================== -->
+  <section class="login" id="v-login" hidden>
+    <form id="f-login">
+      <div><small>Edificio IoT</small><h1>Residencial N.º 25</h1></div>
+      <label>Usuario<input id="l-usuario" autocomplete="username" autocapitalize="none" required></label>
+      <label>Clave<input id="l-clave" type="password" autocomplete="current-password" required></label>
+      <p class="err" id="l-err" hidden></p>
+      <button class="btn primary" type="submit">Entrar</button>
+    </form>
+  </section>
+
+  <!-- ===================== aplicación ===================== -->
+  <section id="v-app" hidden>
+    <header class="top">
+      <div><small id="who-role">Edificio IoT</small><h1>Residencial N.º 25</h1></div>
+      <div class="top-r">
+        <span class="conn" id="conn"><i></i><b>Conectando…</b></span>
+        <button class="icon-btn" type="button" id="b-cuenta">Mi cuenta</button>
+      </div>
+    </header>
+    <nav class="tabs" id="tabs" role="tablist" hidden>
+      <button type="button" role="tab" data-tab="edificio" aria-selected="true">Edificio</button>
+      <button type="button" role="tab" data-tab="usuarios" aria-selected="false">Usuarios</button>
+      <button type="button" role="tab" data-tab="eventos" aria-selected="false">Eventos</button>
+    </nav>
+
+    <div class="banner alarm" id="alarm" role="alert" hidden>
+      <div><strong>¡Alarma activada!</strong><br><span style="font-size:.85rem">Se abrió la puerta principal sin una tarjeta válida.</span></div>
+      <button type="button" id="b-silenciar" data-admin>Silenciar</button>
+    </div>
+    <div class="banner off" id="offline" hidden>
+      <span id="offline-t">El edificio no está conectado.</span>
+    </div>
+
+    <!-- ---------- pestaña Edificio ---------- -->
+    <div class="layout" id="t-edificio">
+      <div class="left">
+        <section class="card">
+          <svg id="facade" viewBox="0 0 320 372" role="img" aria-label="Fachada del edificio">
+            <defs><radialGradient id="g" cx="50%" cy="50%" r="60%"><stop offset="0" stop-color="#FFD27A"/><stop offset="1" stop-color="#FFD27A" stop-opacity="0"/></radialGradient></defs>
+            <rect x="0" y="336" width="320" height="36" fill="var(--street)"/>
+            <g fill="#fff" opacity=".55"><rect x="14" y="353" width="22" height="3"/><rect x="62" y="353" width="22" height="3"/><rect x="110" y="353" width="22" height="3"/><rect x="158" y="353" width="22" height="3"/><rect x="206" y="353" width="22" height="3"/><rect x="254" y="353" width="22" height="3"/></g>
+            <rect x="0" y="326" width="320" height="10" fill="var(--line)"/>
+            <rect class="shell" x="40" y="22" width="240" height="304" fill="var(--facade)" stroke="var(--facade-line)" stroke-width="2"/>
+            <rect x="36" y="14" width="248" height="10" fill="var(--facade-line)"/>
+            <g class="floor" data-floor="2"><rect x="40" y="24" width="240" height="72" fill="transparent"/><ellipse class="glow" cx="160" cy="62" rx="140" ry="44" fill="url(#g)"/><rect class="win" x="58" y="40" width="50" height="38" rx="2"/><rect class="win" x="135" y="40" width="50" height="38" rx="2"/><rect class="win" x="212" y="40" width="50" height="38" rx="2"/><text class="lbl" x="160" y="91" text-anchor="middle">301</text></g>
+            <line x1="40" y1="97" x2="280" y2="97" stroke="var(--facade-line)"/>
+            <g class="floor" data-floor="1"><rect x="40" y="98" width="240" height="72" fill="transparent"/><ellipse class="glow" cx="160" cy="136" rx="140" ry="44" fill="url(#g)"/><rect class="win" x="58" y="114" width="50" height="38" rx="2"/><rect class="win" x="135" y="114" width="50" height="38" rx="2"/><rect class="win" x="212" y="114" width="50" height="38" rx="2"/><text class="lbl" x="160" y="165" text-anchor="middle">201</text></g>
+            <line x1="40" y1="171" x2="280" y2="171" stroke="var(--facade-line)"/>
+            <g class="floor" data-floor="0"><rect x="40" y="172" width="240" height="72" fill="transparent"/><ellipse class="glow" cx="160" cy="210" rx="140" ry="44" fill="url(#g)"/><rect class="win" x="58" y="188" width="50" height="38" rx="2"/><rect class="win" x="135" y="188" width="50" height="38" rx="2"/><rect class="win" x="212" y="188" width="50" height="38" rx="2"/><text class="lbl" x="160" y="239" text-anchor="middle">101</text></g>
+            <line x1="40" y1="245" x2="280" y2="245" stroke="var(--facade-line)" stroke-width="2"/>
+            <g id="garage" style="cursor:pointer"><rect x="52" y="262" width="76" height="64" fill="#1d201e"/><g class="gdoor" id="gdoor"><rect x="52" y="262" width="76" height="64" fill="#C79A63" stroke="#8a6a42"/><g stroke="#8a6a42"><line x1="52" y1="273" x2="128" y2="273"/><line x1="52" y1="284" x2="128" y2="284"/><line x1="52" y1="295" x2="128" y2="295"/><line x1="52" y1="306" x2="128" y2="306"/><line x1="52" y1="317" x2="128" y2="317"/></g></g><rect x="52" y="252" width="76" height="8" fill="var(--card)" opacity=".85"/><text x="90" y="258.5" text-anchor="middle" style="font:700 6.5px var(--mono)" fill="var(--ink)">COCHERA</text></g>
+            <rect x="182" y="268" width="38" height="58" fill="#1d201e"/>
+            <rect class="door" id="door" x="182" y="268" width="38" height="58" fill="#E4DBCD" stroke="var(--facade-line)"/>
+            <rect x="176" y="260" width="50" height="5" fill="var(--facade-line)"/>
+            <rect x="183" y="249" width="20" height="10" rx="1" fill="#161616"/><circle cx="193" cy="254" r="2.6" fill="#2f5aa8"/>
+            <rect x="232" y="266" width="40" height="13" rx="1" fill="#9CBF3A" stroke="#1c1f1d" stroke-width="1.5"/>
+            <rect x="240" y="288" width="24" height="24" fill="#fbfaf6" stroke="#1c1f1d"/>
+          </svg>
+          <p class="hint" id="facade-hint">Toca tu piso para prender su luz, o la cochera para abrirla.</p>
+          <div class="lcd" id="lcd" data-admin hidden><span> RESIDENCIAL 25 </span><span>Acerque tarjeta </span></div>
+        </section>
+      </div>
+
+      <div class="right">
+        <section class="card">
+          <div class="card-h"><h2 id="luces-t">Luces</h2><span id="luces-s"></span></div>
+          <div class="lights" id="lights"></div>
+        </section>
+
+        <section class="card" data-admin>
+          <div class="card-h"><h2>Entrada</h2><span id="rfid-s"></span></div>
+          <div class="chips">
+            <div class="chip" id="c-door"><span>Puerta</span><b>—</b></div>
+            <div class="chip" id="c-lock"><span>Acceso</span><b>—</b></div>
+            <div class="chip" id="c-alarm"><span>Alarma</span><b>—</b></div>
+          </div>
+          <button class="btn primary" type="button" id="b-abrir">Dejar pasar (7 s)</button>
+          <button class="toggle-row" type="button" id="b-armada" aria-pressed="true"><span><b>Alarma de la puerta</b><small id="armada-s">Suena si alguien abre sin tarjeta</small></span><span class="sw"></span></button>
+        </section>
+
+        <section class="card">
+          <div class="card-h"><h2>Cochera</h2><span id="g-state">—</span></div>
+          <div class="garage"><div class="gbar"><i id="g-bar" style="width:0%"></i></div><span class="gdeg" id="g-deg">0°</span></div>
+          <button class="btn primary" type="button" id="b-cochera">Abrir cochera</button>
+        </section>
+
+        <section class="card">
+          <div class="card-h"><h2>Cámara de la entrada</h2><span id="cam-s">ESP32-CAM</span></div>
+          <div class="cam">
+            <img id="cam" alt="Imagen en vivo de la entrada" hidden>
+            <div class="off" id="cam-off"><p><b>Cámara sin señal</b>La ESP32-CAM no está enviando imágenes.</p></div>
+            <span class="tag">CAM-01 · ENTRADA</span>
+          </div>
+        </section>
+      </div>
+    </div>
+
+    <!-- ---------- pestaña Usuarios (admin) ---------- -->
+    <div class="layout" id="t-usuarios" hidden>
+      <div class="left">
+        <section class="card">
+          <h2 id="uf-t">Nuevo usuario</h2>
+          <form class="form" id="f-usuario">
+            <label class="full">Nombre completo<input id="u-nombre" required></label>
+            <label>Usuario<input id="u-usuario" autocapitalize="none" pattern="[a-z0-9._\-]{3,30}" required></label>
+            <label>Clave<input id="u-clave" type="password" minlength="6" autocomplete="new-password" placeholder="Mínimo 6 caracteres"></label>
+            <label>Rol<select id="u-rol"><option value="residente">Residente</option><option value="admin">Administrador</option></select></label>
+            <label>Departamento<select id="u-depto"><option value="">—</option></select></label>
+            <p class="err full" id="u-err" hidden></p>
+            <div class="row full"><button class="btn ghost" type="button" id="u-cancel" hidden>Cancelar</button><button class="btn primary" type="submit" id="u-guardar">Crear usuario</button></div>
+          </form>
+        </section>
+      </div>
+      <div class="right">
+        <section class="card">
+          <div class="card-h"><h2>Usuarios y tarjetas</h2><span id="users-n"></span></div>
+          <div class="waiting" id="reg-wait" hidden><span class="ring"></span><div><b>Acerca la tarjeta al lector</b><br><small id="reg-wait-s"></small></div><button class="btn small ghost" type="button" id="reg-stop">Cancelar</button></div>
+          <ul class="users" id="users"></ul>
+        </section>
+      </div>
+    </div>
+
+    <!-- ---------- pestaña Eventos (admin) ---------- -->
+    <section class="card" id="t-eventos" style="margin-top:14px" hidden>
+      <div class="card-h"><h2>Eventos del edificio</h2>
+        <div class="filters"><button class="btn small" type="button" data-f="accesos" aria-pressed="true">Entradas</button><button class="btn small ghost" type="button" data-f="todo" aria-pressed="false">Todo</button></div>
+      </div>
+      <ul class="events" id="events"></ul>
+      <button class="btn ghost" type="button" id="ev-mas" hidden>Cargar más</button>
+    </section>
+  </section>
+
+  <!-- ===================== cuenta ===================== -->
+  <div class="modal" id="m-cuenta" hidden>
+    <form class="card" id="f-clave" style="width:min(380px,100%)">
+      <div class="card-h"><h2>Mi cuenta</h2><button class="btn small ghost" type="button" id="m-cerrar">Cerrar</button></div>
+      <p id="m-quien" style="font-size:.9rem"></p>
+      <label>Clave actual<input id="c-actual" type="password" autocomplete="current-password" required></label>
+      <label>Clave nueva<input id="c-nueva" type="password" minlength="6" autocomplete="new-password" required></label>
+      <p class="err" id="c-err" hidden></p>
+      <button class="btn primary" type="submit">Cambiar clave</button>
+      <button class="btn danger" type="button" id="b-salir">Cerrar sesión</button>
+    </form>
+  </div>
+  <div class="modal" id="m-foto" hidden><div><img id="m-foto-img" alt="Foto del evento"><p id="m-foto-t"></p></div></div>
+</div>
+<div class="toast" id="toast" role="status" hidden></div>
+
+<script>
+(function(){
+'use strict';
+const $ = s => document.querySelector(s);
+let yo = null, st = null, deptos = [], usuarios = [], filtro = 'accesos', eventos = [], editando = null;
+
+async function api(path, opts = {}) {
+  const r = await fetch(path, { credentials: 'same-origin', headers: opts.body ? { 'Content-Type': 'application/json' } : {}, ...opts, body: opts.body ? JSON.stringify(opts.body) : undefined });
+  const j = await r.json().catch(() => ({}));
+  if (r.status === 401 && path !== '/api/login') { mostrarLogin(); throw new Error('Inicia sesión'); }
+  if (!r.ok) throw new Error(j.error || 'Algo falló');
+  return j;
+}
+let tt = 0;
+function toast(m) { const t = $('#toast'); t.textContent = m; t.hidden = false; clearTimeout(tt); tt = setTimeout(() => t.hidden = true, 2600); }
+const fecha = s => new Date(s).toLocaleString('es-PE', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit', second: '2-digit' });
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+/* ---------------- sesión ---------------- */
+function mostrarLogin() { $('#v-app').hidden = true; $('#v-login').hidden = false; $('#l-usuario').focus(); }
+$('#f-login').addEventListener('submit', async e => {
+  e.preventDefault(); $('#l-err').hidden = true;
+  try { await api('/api/login', { method: 'POST', body: { usuario: $('#l-usuario').value, clave: $('#l-clave').value } }); $('#l-clave').value = ''; iniciar(); }
+  catch (err) { $('#l-err').textContent = err.message; $('#l-err').hidden = false; }
+});
+$('#b-cuenta').addEventListener('click', () => { $('#m-quien').textContent = `${yo.nombre} · usuario ${yo.usuario}`; $('#m-cuenta').hidden = false; });
+$('#m-cerrar').addEventListener('click', () => $('#m-cuenta').hidden = true);
+$('#f-clave').addEventListener('submit', async e => {
+  e.preventDefault(); $('#c-err').hidden = true;
+  try { await api('/api/clave', { method: 'POST', body: { actual: $('#c-actual').value, nueva: $('#c-nueva').value } }); $('#m-cuenta').hidden = true; $('#c-actual').value = $('#c-nueva').value = ''; toast('Clave cambiada'); }
+  catch (err) { $('#c-err').textContent = err.message; $('#c-err').hidden = false; }
+});
+$('#b-salir').addEventListener('click', async () => { await api('/api/logout', { method: 'POST' }); location.reload(); });
+
+async function iniciar() {
+  yo = await api('/api/yo');
+  deptos = await api('/api/departamentos');
+  const admin = yo.rol === 'admin';
+  $('#v-login').hidden = true; $('#v-app').hidden = false;
+  $('#who-role').textContent = admin ? `Administrador · ${yo.nombre}` : `Dpto ${yo.departamento || '—'} · ${yo.nombre}`;
+  document.querySelectorAll('[data-admin]').forEach(el => el.hidden = !admin);
+  $('#tabs').hidden = !admin;
+  $('#luces-t').textContent = admin ? 'Luces' : `Tu departamento · ${yo.departamento}`;
+  $('#facade-hint').textContent = admin ? 'Toca un piso para prender su luz, o la cochera para abrirla.' : 'Toca tu piso para prender tu luz, o la cochera para abrirla.';
+  $('#u-depto').innerHTML = '<option value="">—</option>' + deptos.map(d => `<option value="${d.id}">Dpto ${d.codigo}</option>`).join('');
+  poll();
+  camara();
+}
+
+/* ---------------- pestañas ---------------- */
+let tab = 'edificio';
+document.querySelectorAll('#tabs button').forEach(b => b.addEventListener('click', () => {
+  tab = b.dataset.tab;
+  document.querySelectorAll('#tabs button').forEach(x => x.setAttribute('aria-selected', String(x === b)));
+  $('#t-edificio').hidden = tab !== 'edificio'; $('#t-usuarios').hidden = tab !== 'usuarios'; $('#t-eventos').hidden = tab !== 'eventos';
+  if (tab === 'usuarios') cargarUsuarios();
+  if (tab === 'eventos') cargarEventos(true);
+}));
+
+/* ---------------- estado del edificio ---------------- */
+let pt = 0, pendLuz = null;
+async function poll() {
+  clearTimeout(pt);
+  try { pintar(await api('/api/estado')); } catch (e) {}
+  pt = setTimeout(poll, 1000);
+}
+function chip(sel, txt, cls) { const c = $(sel); c.className = 'chip' + (cls ? ' ' + cls : ''); c.querySelector('b').textContent = txt; }
+function pintar(s) {
+  if (pendLuz && Date.now() < pendLuz.t) s.luces.forEach(l => { if (l.indice === pendLuz.n) l.on = pendLuz.on; });
+  st = s;
+  const admin = yo.rol === 'admin';
+  const c = $('#conn'); c.className = 'conn ' + (s.enLinea ? 'is-ok' : 'is-off'); c.querySelector('b').textContent = s.enLinea ? 'Edificio conectado' : 'Edificio sin conexión';
+  $('#offline').hidden = s.enLinea;
+  $('#offline-t').textContent = s.haceSeg == null ? 'El edificio todavía no se ha conectado al servidor.' : `El edificio no responde desde hace ${s.haceSeg} s. Las órdenes se ejecutarán cuando vuelva a conectarse.`;
+  $('#alarm').hidden = !s.alarma;
+  $('#facade').classList.toggle('alarmed', s.alarma);
+  // luces
+  const mios = new Set(s.luces.map(l => l.indice));
+  document.querySelectorAll('#facade .floor').forEach(g => {
+    const i = +g.dataset.floor, l = s.luces.find(x => x.indice === i);
+    g.classList.toggle('on', !!(l && l.on)); g.classList.toggle('mine', mios.has(i)); g.classList.toggle('locked', !mios.has(i));
+  });
+  const box = $('#lights');
+  box.innerHTML = s.luces.map(l => `<button class="light${admin ? '' : ' big'}" type="button" data-i="${l.indice}" aria-pressed="${l.on}"><span class="sw"></span><b>Dpto ${l.codigo}</b><small>${l.on ? 'Encendida' : 'Apagada'}</small></button>`).join('');
+  box.querySelectorAll('.light').forEach(b => b.addEventListener('click', () => luz(+b.dataset.i, b.getAttribute('aria-pressed') !== 'true')));
+  const n = s.luces.filter(l => l.on).length;
+  $('#luces-s').textContent = admin ? (n ? `${n} de 3 encendidas` : 'Todas apagadas') : '';
+  // cochera
+  const gp = Math.max(0, Math.min(1, (s.angulo || 0) / 90));
+  $('#gdoor').style.transform = `scaleY(${1 - gp * .88})`;
+  $('#g-bar').style.width = (gp * 100) + '%'; $('#g-deg').textContent = Math.round(s.angulo || 0) + '°';
+  $('#g-state').textContent = { abierta: 'Abierta', cerrada: 'Cerrada', moviendo: 'Moviéndose…' }[s.cochera] || '—';
+  $('#b-cochera').textContent = s.cochera === 'abierta' ? 'Cerrar cochera' : 'Abrir cochera';
+  $('#door').style.transform = s.puerta === 'abierta' ? 'scaleX(.18)' : 'none';
+  if (admin) {
+    chip('#c-door', s.puerta === 'abierta' ? 'Abierta' : s.puerta === 'cerrada' ? 'Cerrada' : '—', s.puerta === 'abierta' ? 'warn' : '');
+    chip('#c-lock', s.acceso > 0 ? `Libre · ${s.acceso} s` : 'Bloqueado', s.acceso > 0 ? 'ok' : '');
+    chip('#c-alarm', s.alarma ? '¡Sonando!' : (s.armada ? 'Activada' : 'Desactivada'), s.alarma ? 'bad' : (s.armada ? 'ok' : ''));
+    $('#b-armada').setAttribute('aria-pressed', String(!!s.armada));
+    $('#armada-s').textContent = s.armada ? 'Suena si alguien abre sin tarjeta' : 'Desactivada: abrir la puerta no hace sonar nada';
+    $('#rfid-s').textContent = s.enLinea ? (s.rfid ? 'Lector RFID ok' : 'Lector RFID sin respuesta') : '';
+    const l = $('#lcd').children; l[0].textContent = (s.lcd || ['', ''])[0]; l[1].textContent = (s.lcd || ['', ''])[1];
+    $('#reg-wait').hidden = !s.registro;
+    if (s.registro) $('#reg-wait-s').textContent = `Para ${s.registro.nombre} · quedan ${s.registro.restanteSeg} s`;
+    else if (regActivo) { regActivo = false; cargarUsuarios(); }
+  }
+}
+async function luz(i, on) {
+  pendLuz = { n: i, on, t: Date.now() + 2500 };
+  if (st) pintar(st);
+  try { await api('/api/luz', { method: 'POST', body: { n: i, on } }); } catch (e) { pendLuz = null; toast(e.message); }
+}
+document.querySelectorAll('#facade .floor').forEach(g => g.addEventListener('click', () => {
+  const i = +g.dataset.floor; if (!st) return;
+  const l = st.luces.find(x => x.indice === i);
+  if (!l) { toast('Solo puedes controlar la luz de tu departamento'); return; }
+  luz(i, !l.on);
+}));
+async function cochera() {
+  if (!st) return;
+  const abrir = st.cochera !== 'abierta';
+  try { await api('/api/cochera', { method: 'POST', body: { accion: abrir ? 'abrir' : 'cerrar' } }); toast(abrir ? 'Abriendo la cochera' : 'Cerrando la cochera'); } catch (e) { toast(e.message); }
+}
+$('#b-cochera').addEventListener('click', cochera);
+$('#garage').addEventListener('click', cochera);
+$('#b-abrir').addEventListener('click', async () => { try { await api('/api/puerta/abrir', { method: 'POST' }); toast('Puerta libre por 7 segundos'); } catch (e) { toast(e.message); } });
+$('#b-silenciar').addEventListener('click', async () => { try { await api('/api/alarma', { method: 'POST', body: { accion: 'silenciar' } }); toast('Alarma silenciada'); } catch (e) { toast(e.message); } });
+$('#b-armada').addEventListener('click', async () => { if (!st) return; try { await api('/api/alarma', { method: 'POST', body: { accion: st.armada ? 'desarmar' : 'armar' } }); toast(st.armada ? 'Alarma desactivada' : 'Alarma activada'); } catch (e) { toast(e.message); } });
+
+/* ---------------- cámara ---------------- */
+function camara() {
+  const img = $('#cam');
+  const cargar = () => {
+    if (document.hidden || tab !== 'edificio') { setTimeout(cargar, 1000); return; }
+    const nueva = new Image();
+    nueva.onload = () => { img.src = nueva.src; img.hidden = false; $('#cam-off').hidden = true; $('#cam-s').textContent = 'En vivo'; setTimeout(cargar, 800); };
+    nueva.onerror = () => { img.hidden = true; $('#cam-off').hidden = false; $('#cam-s').textContent = 'Sin señal'; setTimeout(cargar, 3000); };
+    nueva.src = '/api/camara/ultima.jpg?t=' + Date.now();
+  };
+  cargar();
+}
+
+/* ---------------- usuarios ---------------- */
+let regActivo = false;
+async function cargarUsuarios() {
+  try { usuarios = await api('/api/usuarios'); } catch (e) { return; }
+  $('#users-n').textContent = usuarios.length === 1 ? '1 usuario' : `${usuarios.length} usuarios`;
+  const ul = $('#users');
+  if (!usuarios.length) { ul.innerHTML = '<li class="empty">Todavía no hay usuarios.</li>'; return; }
+  ul.innerHTML = usuarios.map(u => `
+    <li class="user" data-id="${u.id}">
+      <div class="user-h"><div><b>${esc(u.nombre)}</b><span class="badge ${u.rol === 'admin' ? 'admin' : ''}">${u.rol === 'admin' ? 'Admin' : 'Dpto ' + esc(u.departamento)}</span><small>usuario: ${esc(u.usuario)}</small></div>
+        <div class="row"><button class="btn small" type="button" data-act="tarjeta">Registrar tarjeta</button><button class="btn small ghost" type="button" data-act="editar">Editar</button>${u.id === yo.id ? '' : '<button class="btn small danger" type="button" data-act="borrar">Borrar</button>'}</div></div>
+      <div class="cards">${u.tarjetas.length ? u.tarjetas.map(t => `<span class="cardchip">${esc(t.uid)}<button type="button" data-tarjeta="${t.id}">Quitar</button></span>`).join('') : '<small style="color:var(--muted);font-size:.8rem">Sin tarjeta</small>'}</div>
+    </li>`).join('');
+  ul.querySelectorAll('.user').forEach(li => {
+    const u = usuarios.find(x => x.id === +li.dataset.id);
+    li.querySelector('[data-act="tarjeta"]').addEventListener('click', async () => {
+      try { const r = await api('/api/tarjetas/registrar', { method: 'POST', body: { usuario_id: u.id } }); regActivo = true; toast(r.enLinea ? 'Acerca la tarjeta al lector' : 'El edificio está sin conexión: la orden llegará cuando se conecte'); } catch (e) { toast(e.message); }
+    });
+    li.querySelector('[data-act="editar"]').addEventListener('click', () => editar(u));
+    const b = li.querySelector('[data-act="borrar"]');
+    if (b) b.addEventListener('click', async () => {
+      if (!b.dataset.sure) { b.dataset.sure = '1'; b.textContent = '¿Seguro?'; setTimeout(() => { b.dataset.sure = ''; b.textContent = 'Borrar'; }, 3000); return; }
+      try { await api(`/api/usuarios/${u.id}`, { method: 'DELETE' }); toast(`${u.nombre} borrado`); cargarUsuarios(); } catch (e) { toast(e.message); }
+    });
+    li.querySelectorAll('[data-tarjeta]').forEach(t => t.addEventListener('click', async () => {
+      if (!t.dataset.sure) { t.dataset.sure = '1'; t.textContent = '¿Seguro?'; setTimeout(() => { t.dataset.sure = ''; t.textContent = 'Quitar'; }, 3000); return; }
+      try { await api(`/api/tarjetas/${t.dataset.tarjeta}`, { method: 'DELETE' }); toast('Tarjeta quitada'); cargarUsuarios(); } catch (e) { toast(e.message); }
+    }));
+  });
+}
+$('#reg-stop').addEventListener('click', async () => { regActivo = false; await api('/api/tarjetas/cancelar', { method: 'POST' }); toast('Registro cancelado'); });
+function limpiarForm() {
+  editando = null; $('#f-usuario').reset(); $('#uf-t').textContent = 'Nuevo usuario'; $('#u-guardar').textContent = 'Crear usuario';
+  $('#u-usuario').disabled = false; $('#u-clave').placeholder = 'Mínimo 6 caracteres'; $('#u-cancel').hidden = true; $('#u-err').hidden = true;
+}
+function editar(u) {
+  editando = u; $('#uf-t').textContent = `Editar a ${u.nombre}`; $('#u-guardar').textContent = 'Guardar cambios'; $('#u-cancel').hidden = false;
+  $('#u-nombre').value = u.nombre; $('#u-usuario').value = u.usuario; $('#u-usuario').disabled = true;
+  $('#u-clave').value = ''; $('#u-clave').placeholder = 'Déjala vacía para no cambiarla';
+  $('#u-rol').value = u.rol; $('#u-depto').value = u.departamento_id || '';
+  $('#u-nombre').focus();
+}
+$('#u-cancel').addEventListener('click', limpiarForm);
+$('#f-usuario').addEventListener('submit', async e => {
+  e.preventDefault(); $('#u-err').hidden = true;
+  const body = { nombre: $('#u-nombre').value, usuario: $('#u-usuario').value, clave: $('#u-clave').value, rol: $('#u-rol').value, departamento_id: $('#u-depto').value || null };
+  try {
+    if (editando) { await api(`/api/usuarios/${editando.id}`, { method: 'PATCH', body }); toast('Cambios guardados'); }
+    else { if (!body.clave) throw new Error('Escribe una clave de al menos 6 caracteres'); await api('/api/usuarios', { method: 'POST', body }); toast(`${body.nombre} creado`); }
+    limpiarForm(); cargarUsuarios();
+  } catch (err) { $('#u-err').textContent = err.message; $('#u-err').hidden = false; }
+});
+
+/* ---------------- eventos ---------------- */
+let et = 0;
+async function cargarEventos(reiniciar) {
+  clearTimeout(et);
+  if (tab !== 'eventos') return;
+  try {
+    const lista = await api('/api/eventos' + (filtro === 'accesos' ? '?solo=accesos' : ''));
+    if (reiniciar || !eventos.length || lista[0]?.id !== eventos[0]?.id) { eventos = lista; pintarEventos(); $('#ev-mas').hidden = lista.length < 60; }
+  } catch (e) {}
+  et = setTimeout(() => cargarEventos(false), 4000);
+}
+function pintarEventos() {
+  const ul = $('#events');
+  if (!eventos.length) { ul.innerHTML = '<li class="empty">Todavía no hay eventos.</li>'; return; }
+  ul.innerHTML = eventos.map(e => `
+    <li class="ev ${esc(e.tipo)}"><i></i><span>${esc(e.texto)}<small>${fecha(e.creado)}${e.usuario ? ' · ' + esc(e.usuario) : ''}${e.departamento ? ' · Dpto ' + esc(e.departamento) : ''}</small></span>
+    ${e.foto_id ? `<img class="thumb" src="/api/fotos/${e.foto_id}" alt="Foto del evento" data-foto="${e.foto_id}" data-t="${esc(e.texto)} · ${fecha(e.creado)}" loading="lazy">` : '<span></span>'}</li>`).join('');
+  ul.querySelectorAll('[data-foto]').forEach(img => img.addEventListener('click', () => { $('#m-foto-img').src = img.src; $('#m-foto-t').textContent = img.dataset.t; $('#m-foto').hidden = false; }));
+}
+$('#m-foto').addEventListener('click', () => $('#m-foto').hidden = true);
+document.querySelectorAll('[data-f]').forEach(b => b.addEventListener('click', () => {
+  filtro = b.dataset.f;
+  document.querySelectorAll('[data-f]').forEach(x => { x.setAttribute('aria-pressed', String(x === b)); x.classList.toggle('ghost', x !== b); });
+  cargarEventos(true);
+}));
+$('#ev-mas').addEventListener('click', async () => {
+  const ultimo = eventos[eventos.length - 1]; if (!ultimo) return;
+  const mas = await api(`/api/eventos?antes=${ultimo.id}` + (filtro === 'accesos' ? '&solo=accesos' : ''));
+  eventos = eventos.concat(mas); pintarEventos(); $('#ev-mas').hidden = mas.length < 60;
+});
+
+iniciar().catch(() => mostrarLogin());
+})();
+</script>
+</body>
+</html>
