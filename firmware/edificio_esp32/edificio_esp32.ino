@@ -598,10 +598,38 @@ void iniciarWeb() {
 #if NUBE_ACTIVA
 // El nombre del Wi-Fi se busca sin importar mayúsculas ("IPHONE DE RAYYAN" = "iPhone de Rayyan")
 String ssidInternet = WIFI_INTERNET_SSID;
-void elegirSsid(int n) {
-  for (int i = 0; i < n; i++)
-    if (WiFi.SSID(i).equalsIgnoreCase(WIFI_INTERNET_SSID)) { ssidInternet = WiFi.SSID(i); break; }
+bool escaneando = false;
+uint32_t escaneoDesde = 0;
+
+void conectarInternet() {
+  Serial.printf("[nube] conectando a \"%s\"\n", ssidInternet.c_str());
+  WiFi.begin(ssidInternet.c_str(), WIFI_INTERNET_PASS);
+}
+
+void buscarInternet() {
+  WiFi.disconnect(true);  // apaga solo la parte STA (el Wi-Fi del edificio sigue) para que la búsqueda no choque
+  delay(100);
+  escaneando = WiFi.scanNetworks(true) == WIFI_SCAN_RUNNING;
+  escaneoDesde = millis();
+  if (!escaneando) conectarInternet();
+}
+
+// cuando termina la búsqueda: toma el nombre exacto (sin importar mayúsculas) y se conecta
+void revisarEscaneo() {
+  if (!escaneando) return;
+  int n = WiFi.scanComplete();
+  if (n == WIFI_SCAN_RUNNING && millis() - escaneoDesde < 15000) return;
+  escaneando = false;
+  bool visto = false;
+  String lista;
+  for (int i = 0; i < n; i++) {
+    if (i < 12) lista += "\"" + WiFi.SSID(i) + "\" ";
+    if (!visto && WiFi.SSID(i).equalsIgnoreCase(WIFI_INTERNET_SSID)) { ssidInternet = WiFi.SSID(i); visto = true; }
+  }
   WiFi.scanDelete();
+  if (n > 0) Serial.printf("[nube] redes: %s\n", lista.c_str());
+  Serial.printf("[nube] %d redes encontradas%s\n", n < 0 ? 0 : n, visto ? "" : " (no veo el hotspot: ¿está en 2,4 GHz y con la pantalla abierta?)");
+  conectarInternet();
 }
 #endif
 
@@ -616,10 +644,8 @@ void iniciarWiFi() {
   Serial.printf("Wi-Fi \"%s\" listo · abre http://%s\n", AP_SSID, WiFi.softAPIP().toString().c_str());
 #if NUBE_ACTIVA
   WiFi.setAutoReconnect(true);
-  int n = WiFi.scanNetworks();
-  elegirSsid(n);
-  WiFi.begin(ssidInternet.c_str(), WIFI_INTERNET_PASS);
-  Serial.printf("Conectando a \"%s\" para la web https://%s ...\n", ssidInternet.c_str(), NUBE_HOST);
+  Serial.printf("Buscando \"%s\" para la web https://%s ...\n", WIFI_INTERNET_SSID, NUBE_HOST);
+  buscarInternet();       // en segundo plano: el edificio no espera a internet
 #endif
 }
 
@@ -641,6 +667,8 @@ void tareaNube(void*) {
   cliente.setCACert(CA_NUBE);
   HTTPClient http;
   http.setReuse(true);
+  int fallosTls = 0;
+  bool sinVerificar = false;
   for (;;) {
     if (!nubePedido || WiFi.status() != WL_CONNECTED) { vTaskDelay(pdMS_TO_TICKS(50)); continue; }
     xSemaphoreTake(nubeMutex, portMAX_DELAY);
@@ -655,9 +683,21 @@ void tareaNube(void*) {
       http.addHeader("X-Token", TOKEN_DISPOSITIVO);
       codigo = http.POST(cuerpo);
       if (codigo == 200) r = http.getString();
-      else http.end();             // si falló, la próxima vez abre una conexión nueva
     }
-    if (codigo != 200) Serial.printf("[nube] error %d\n", codigo);
+    if (codigo != 200) {
+      char err[96] = "";
+      int e = cliente.lastError(err, sizeof(err));
+      Serial.printf("[nube] error %d (tls %d: %s)\n", codigo, e, err);
+      http.end();
+      cliente.stop();
+      // si el certificado no se puede verificar, sigue cifrado pero sin verificarlo
+      if (codigo < 0 && e != 0 && !sinVerificar && ++fallosTls >= 3) {
+        cliente.setInsecure();
+        sinVerificar = true;
+        Serial.println("[nube] no pude verificar el certificado: sigo con HTTPS sin verificarlo");
+      }
+      vTaskDelay(pdMS_TO_TICKS(1000));
+    } else fallosTls = 0;
 
     xSemaphoreTake(nubeMutex, portMAX_DELAY);
     nubeRespuesta = r;
@@ -765,7 +805,7 @@ void iniciarNube() {
 
 void atenderNube() {
   static uint32_t ultimoEnvio = 0, ultimoIntentoWifi = 0;
-  static bool avisado = false, escaneando = false;
+  static bool avisado = false;
   bool conectado = WiFi.status() == WL_CONNECTED;
   if (conectado != avisado) {
     avisado = conectado;
@@ -774,18 +814,10 @@ void atenderNube() {
   }
   // sin internet: reintenta cada minuto (no más seguido, para no molestar al Wi-Fi local)
   // (la búsqueda de redes es en segundo plano para no frenar el lector ni la alarma)
+  revisarEscaneo();
   if (!conectado && !escaneando && millis() - ultimoIntentoWifi > 60000) {
     ultimoIntentoWifi = millis();
-    escaneando = WiFi.scanNetworks(true) == WIFI_SCAN_RUNNING;
-    if (!escaneando) WiFi.begin(ssidInternet.c_str(), WIFI_INTERNET_PASS);
-  }
-  if (escaneando) {
-    int n = WiFi.scanComplete();
-    if (n != WIFI_SCAN_RUNNING) {
-      escaneando = false;
-      elegirSsid(n > 0 ? n : 0);
-      WiFi.begin(ssidInternet.c_str(), WIFI_INTERNET_PASS);
-    }
+    buscarInternet();
   }
 
   bool listo = false; String r; bool ok = false;

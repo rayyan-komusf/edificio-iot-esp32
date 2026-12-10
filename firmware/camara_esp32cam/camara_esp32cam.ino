@@ -211,7 +211,8 @@ bool conectarInternet() {
 uint32_t subirImagen() {
   static WiFiClientSecure cliente;
   static HTTPClient http;
-  static bool listo = false;
+  static bool listo = false, sinVerificar = false;
+  static int fallosTls = 0;
   if (!listo) { cliente.setCACert(CA_NUBE); http.setReuse(true); listo = true; }
 
   camera_fb_t* fb = esp_camera_fb_get();
@@ -226,9 +227,18 @@ uint32_t subirImagen() {
       String r = http.getString();
       int i = r.indexOf("\"espera\":");
       if (i >= 0) espera = constrain(r.substring(i + 9).toInt(), 300, 5000);
+      fallosTls = 0;
     } else {
-      Serial.printf("[nube] error %d\n", codigo);
+      char err[96] = "";
+      int e = cliente.lastError(err, sizeof(err));
+      Serial.printf("[nube] error %d (tls %d: %s)\n", codigo, e, err);
       http.end();
+      cliente.stop();
+      if (codigo < 0 && e != 0 && !sinVerificar && ++fallosTls >= 3) {
+        cliente.setInsecure();
+        sinVerificar = true;
+        Serial.println("[nube] no pude verificar el certificado: sigo con HTTPS sin verificarlo");
+      }
       espera = 3000;
     }
   }
